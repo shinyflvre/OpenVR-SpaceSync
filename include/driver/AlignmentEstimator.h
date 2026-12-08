@@ -251,6 +251,13 @@ struct YawTranslationEstimator
 
 		if (resnapCountdown > 0)
 		{
+			if (unstableActive || confidence < resnapMinConfidence)
+			{
+				resnapCountdown = 0;
+				resnapCollected = 0;
+				lastRaw = raw;
+				return false;
+			}
 			vr::HmdVector3d_t tInst = translationFor(yawInst, corrected, raw, scale);
 			if (resnapCollected == 0)
 			{
@@ -305,7 +312,7 @@ struct YawTranslationEstimator
 		}
 
 		bool bigInnovation = std::fabs(residualYaw) > resnapYawThreshold || vecNorm(residualTranslationRaw) > resnapTranslationThreshold;
-		bool trusted = !unstableActive && quality >= resnapMinConfidence;
+		bool trusted = !unstableActive && confidence >= resnapMinConfidence;
 		if (bigInnovation && !trusted)
 		{
 			resnapRun = 0;
