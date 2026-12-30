@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "PoseMath.h"
+
 #include <openvr_driver.h>
 #include <cmath>
 
@@ -29,6 +31,10 @@ namespace oneeuro {
 
 		void reset() { initialized = false; }
 		void snap(const vr::HmdVector3d_t& x) { value = x; deriv = { 0, 0, 0 }; initialized = true; }
+		void carry(const vr::HmdQuaternion_t& rotation, const vr::HmdVector3d_t& translation = { 0, 0, 0 }) {
+			value = vecAdd(quaternionRotateVector(rotation, value), translation);
+			deriv = quaternionRotateVector(rotation, deriv);
+		}
 
 		// confidence 0..1: 1 = normal One Euro, 0 = ignore this sample.
 		vr::HmdVector3d_t filter(const vr::HmdVector3d_t& x, double dt, double confidence = 1.0) {
@@ -65,6 +71,7 @@ namespace oneeuro {
 
 		void reset() { initialized = false; }
 		void snap(const vr::HmdQuaternion_t& x) { value = normalize(x); speed = 0.0; initialized = true; }
+		void carry(const vr::HmdQuaternion_t& rotation) { value = normalize(rotation * value); }
 
 		// confidence 0..1, same as Vec3::filter.
 		vr::HmdQuaternion_t filter(vr::HmdQuaternion_t x, double dt, double confidence = 1.0) {

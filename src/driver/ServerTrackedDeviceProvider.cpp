@@ -1124,6 +1124,43 @@ void ServerTrackedDeviceProvider::NoteTrackerState(bool trackerOK, bool usingSla
 	st.lastResult = tp.eTrackingResult;
 }
 
+void ServerTrackedDeviceProvider::KeepSmoothingOverBaseSwitch(uint32_t openVRID, const universe::Frame& frame, const vr::HmdVector3d_t& position, const vr::DriverPose_t& shown)
+{
+	auto& df = deviceFilters[openVRID];
+	if (df.valid && universe::FrameDistance(frame, df.frame) > 1e-4)
+	{
+		double inDriver = vecNorm(vecSub(position, df.position));
+		double inRoom = vecNorm(vecSub(universe::FrameApply(frame, position), universe::FrameApply(df.frame, df.position)));
+		if (inDriver > inRoom)
+		{
+			vr::DriverPose_t before = {};
+			before.qWorldFromDriverRotation = df.frame.q;
+			for (int i = 0; i < 3; i++)
+				before.vecWorldFromDriverTranslation[i] = df.frame.t.v[i];
+			TransformReferencePose(openVRID, before);
+
+			const universe::Frame shownBefore = { quaternionNormalize(before.qWorldFromDriverRotation), vecFromArray(before.vecWorldFromDriverTranslation) };
+			const universe::Frame shownNow = { quaternionNormalize(shown.qWorldFromDriverRotation), vecFromArray(shown.vecWorldFromDriverTranslation) };
+			const universe::Frame carry = universe::FrameMul(universe::FrameInv(shownNow), shownBefore);
+
+			df.rotationFilter.carry(carry.q);
+			df.translationFilter.carry(carry.q, carry.t);
+			if (velocityFrameDevice.load() != 1)
+			{
+				df.velocityFilter.carry(carry.q);
+				df.accelerationFilter.carry(carry.q);
+			}
+			if (angularFrameDevice.load() == 0)
+			{
+				df.angularVelocityFilter.carry(carry.q);
+				df.angularAccelerationFilter.carry(carry.q);
+			}
+		}
+	}
+	df.frame = frame;
+	df.position = position;
+}
+
 bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr::DriverPose_t& pose)
 {
 	if (openVRID >= vr::k_unMaxTrackedDeviceCount)
@@ -1157,6 +1194,9 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 	auto& tf = transforms[openVRID];
 	if (tf.enabled)
 	{
+		const universe::Frame arrivedFrame = { quaternionNormalize(pose.qWorldFromDriverRotation), vecFromArray(pose.vecWorldFromDriverTranslation) };
+		const vr::HmdVector3d_t arrivedPosition = vecFromArray(pose.vecPosition);
+
 		if (followSlam && openVRID != hmdTracker.trackerID && openVRID != hmdTracker.hmdID)
 			CompensateLatency(openVRID, pose);
 
@@ -1178,6 +1218,7 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 				df.reset();
 			else
 			{
+				KeepSmoothingOverBaseSwitch(openVRID, arrivedFrame, arrivedPosition, pose);
 				double fdt = FilterStep(df.lastUpdate, df.valid);
 				df.valid = true;
 				pose.qRotation = df.rotationFilter.filter(pose.qRotation, fdt);

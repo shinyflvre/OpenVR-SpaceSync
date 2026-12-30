@@ -399,6 +399,8 @@ private:
 		oneeuro::Vec3 angularVelocityFilter;
 		oneeuro::Vec3 accelerationFilter;
 		oneeuro::Vec3 angularAccelerationFilter;
+		universe::Frame frame;
+		vr::HmdVector3d_t position = { 0, 0, 0 };
 
 		void reset()
 		{
@@ -412,6 +414,7 @@ private:
 		}
 	};
 	DeviceFilter deviceFilters[vr::k_unMaxTrackedDeviceCount];
+	void KeepSmoothingOverBaseSwitch(uint32_t openVRID, const universe::Frame &frame, const vr::HmdVector3d_t &position, const vr::DriverPose_t &shown);
 	std::atomic<double> deviceSmoothing{ 0.0 };
 	std::atomic<double> latencyStrength{ 0.4 };
 	double latencyStrengthLogged = -1.0;
