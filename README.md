@@ -106,6 +106,8 @@ build.bat nopack     build and copy only
 build.bat clean      wipe the build folder first
 ```
 
+Set the version number in the `VERSION` line at the top of `build.bat`. It shows up in the app, in `spacesync_driver.log` and in the installer.
+
 The installer lands in `dev-resources\SpaceSync_Installer.exe`. Git submodules are pulled automatically if they are missing.
 
 ## Credits and license

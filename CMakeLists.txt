@@ -18,6 +18,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # issues originating from external sources (e.g. SteamVR). Defaults on.
 option(ENABLE_VULKAN_VALIDATION "Enable Vulkan validation layers" OFF)
 
+set(SPACESYNC_VERSION "dev" CACHE STRING "Version shown in the app and the driver log, set by build.bat")
+set_source_files_properties(
+    "src/overlay/UserInterface.cpp"
+    "src/driver/ServerTrackedDeviceProvider.cpp"
+    PROPERTIES COMPILE_DEFINITIONS "SPACESYNC_VERSION=\"${SPACESYNC_VERSION}\""
+)
+
 set(OpenVR_ROOT ${CMAKE_SOURCE_DIR}/3rdparty/OpenVR)
 
 find_package(OpenVR REQUIRED)

@@ -13,7 +13,8 @@
 
 namespace protocol
 {
-	const uint32_t Version = 19;
+	const uint32_t Version = 20;
+	const uint32_t MaxReferencePositions = 16;
 
 	enum RequestType
 	{
@@ -25,6 +26,7 @@ namespace protocol
 		RequestSetOneEuro,
 		RequestGetStatus,
 		RequestSetUniverseLock,
+		RequestGetReferencePositions,
 	};
 
 	enum ResponseType
@@ -33,6 +35,7 @@ namespace protocol
 		ResponseHandshake,
 		ResponseSuccess,
 		ResponseStatus,
+		ResponseReferencePositions,
 	};
 
 	struct Protocol
@@ -166,6 +169,13 @@ namespace protocol
 		double lockInconsistentM;
 	};
 
+	struct ReferencePositions
+	{
+		uint32_t count;
+		uint32_t openVRID[MaxReferencePositions];
+		vr::HmdVector3d_t position[MaxReferencePositions];
+	};
+
 	struct Request
 	{
 		RequestType type;
@@ -189,6 +199,7 @@ namespace protocol
 		union {
 			Protocol protocol;
 			DriverStatus status;
+			ReferencePositions referencePositions;
 		};
 
 		Response() : type(ResponseInvalid) { }

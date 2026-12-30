@@ -800,13 +800,16 @@ static std::string LighthouseFingerprint(const CalibrationContext &ctx)
 	}
 
 	std::vector<std::pair<std::string, Eigen::Vector3d>> stations;
-	for (uint32_t id = 0; id < vr::k_unMaxTrackedDeviceCount; ++id)
+	protocol::Response response = Driver.SendBlocking(protocol::Request(protocol::RequestGetReferencePositions));
+	if (response.type == protocol::ResponseReferencePositions)
 	{
-		if (vr::VRSystem()->GetTrackedDeviceClass(id) != vr::TrackedDeviceClass_TrackingReference)
-			continue;
-		if (!ctx.devicePoses[id].bPoseIsValid || GetDeviceTrackingSystem(id) != ctx.targetTrackingSystem)
-			continue;
-		stations.push_back({ GetDeviceSerial(id), Pose(ctx.devicePoses[id].mDeviceToAbsoluteTracking).trans });
+		const auto &raw = response.referencePositions;
+		for (uint32_t i = 0; i < raw.count && i < protocol::MaxReferencePositions; ++i)
+		{
+			if (GetDeviceTrackingSystem(raw.openVRID[i]) != ctx.targetTrackingSystem)
+				continue;
+			stations.push_back({ GetDeviceSerial(raw.openVRID[i]), Eigen::Vector3d(raw.position[i].v[0], raw.position[i].v[1], raw.position[i].v[2]) });
+		}
 	}
 	std::sort(stations.begin(), stations.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
 
@@ -847,9 +850,9 @@ static bool ParseFingerprint(const std::string &fp, std::string &universe, std::
 	serials.clear();
 	if (!parts[1].empty())
 		serials = SplitString(parts[1], ',');
-	std::vector<std::string> d;
-	if (!parts[2].empty())
-		d = SplitString(parts[2], ',');
+	if (parts[2].empty())
+		return true;
+	std::vector<std::string> d = SplitString(parts[2], ',');
 	size_t k = 0;
 	for (size_t i = 0; i < serials.size(); i++)
 		for (size_t j = i + 1; j < serials.size(); j++)

@@ -25,6 +25,7 @@ float UserInterface::sLangZoneMinX = 0.0f;
 float UserInterface::sLangZoneMaxX = 0.0f;
 
 static const char* kCreditLine = "SpaceSync Beta by Shinyflvres. A modified version of OpenVR-SpaceOverride by Nyabsi (AGPL-3.0). Thanks to tach/pushrax for SpaceCalibrator.";
+static const char* kVersionLabel = "v" SPACESYNC_VERSION;
 
 namespace
 {
@@ -473,6 +474,8 @@ void UserInterface::RenderFooter()
 	dl->AddRectFilled(ImVec2(wp.x, wp.y + y0), ImVec2(wp.x + W, wp.y + H), Col(P.titleBar));
 	dl->AddRectFilled(ImVec2(wp.x, wp.y + y0), ImVec2(wp.x + W, wp.y + y0 + 1.0f), Col(P.border));
 	DrawText(dl, F.regular, 11.5f, ImVec2(wp.x + px(24.0f + PageInset()), wp.y + y0 + px(9.0f)), P.textFooter, kCreditLine);
+	ImVec2 vs = TextSize(F.medium, 11.5f, kVersionLabel);
+	DrawText(dl, F.medium, 11.5f, ImVec2(wp.x + W - px(24.0f + PageInset()) - vs.x, wp.y + y0 + px(9.0f)), P.textMuted, kVersionLabel);
 	ImGui::Dummy(ImVec2(W, H - y0));
 }
 

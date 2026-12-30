@@ -8,6 +8,7 @@
 #include "AlignmentEstimator.h"
 #include "KalmanFilter.h"
 #include "LatencyPredictor.h"
+#include "ReferencePoses.h"
 #include "StayAligned.h"
 #include "UniverseProbe.h"
 #include "UniverseLock.h"
@@ -34,7 +35,7 @@ public:
 	virtual const char * const *GetInterfaceVersions() { return vr::k_InterfaceVersions; }
 
 	/** Allows the driver do to some work in the main loop of the server. */
-	virtual void RunFrame() { }
+	virtual void RunFrame() override;
 
 	/** Returns true if the driver wants to block Standby mode. */
 	virtual bool ShouldBlockStandbyMode() { return false; }
@@ -56,7 +57,10 @@ public:
 	void SetOneEuro(const protocol::SetOneEuro &cmd);
 	void SetUniverseLock(const protocol::SetUniverseLock &cmd);
 	void GetStatus(protocol::DriverStatus &status);
+	void GetReferencePositions(protocol::ReferencePositions &out);
 	bool HandleDevicePoseUpdated(uint32_t openVRID, vr::DriverPose_t &pose);
+	uint64_t BeginReferencePose(uint32_t openVRID, const vr::DriverPose_t &pose, void *host, reference::SendFn send);
+	void EndReferencePose(uint32_t openVRID, uint64_t token, const vr::DriverPose_t &pose);
 
 private:
 	// confidence 0..1 = how much this sample may move the drift estimate.
@@ -331,6 +335,16 @@ private:
 	};
 
 	DeviceTransform transforms[vr::k_unMaxTrackedDeviceCount];
+
+	static void ApplyDeviceTransform(const DeviceTransform &tf, vr::DriverPose_t &pose);
+	bool IsReferenceDevice(uint32_t openVRID);
+	void TransformReferencePose(uint32_t openVRID, vr::DriverPose_t &pose);
+
+	reference::Keeper referencePoses;
+	std::atomic<int32_t> deviceClasses[vr::k_unMaxTrackedDeviceCount] = {};
+	double referenceCheckTime = 0.0;
+	double referenceLogTime = 0.0;
+	uint32_t referenceSends = 0;
 
 	struct HmdTracker
 	{

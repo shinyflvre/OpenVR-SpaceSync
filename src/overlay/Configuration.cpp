@@ -244,6 +244,10 @@ static void ParseProfile(CalibrationContext &ctx, std::istream &stream)
 		}
 	}
 	ctx.tiltFingerprint = obj["tiltFingerprint"].is<std::string>() ? obj["tiltFingerprint"].get<std::string>() : std::string();
+	bool rawFingerprint = obj["tiltFingerprintRaw"].is<bool>() && obj["tiltFingerprintRaw"].get<bool>();
+	size_t distancesAt = ctx.tiltFingerprint.rfind('|');
+	if (!rawFingerprint && distancesAt != std::string::npos)
+		ctx.tiltFingerprint.erase(distancesAt + 1);
 	ctx.tiltSessionEntry = -1;
 	ctx.tiltStepsRecorded = 0;
 
@@ -375,6 +379,7 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	}
 	profile["tiltHistory"].set<picojson::array>(tiltHistory);
 	profile["tiltFingerprint"].set<std::string>(ctx.tiltFingerprint);
+	profile["tiltFingerprintRaw"] = picojson::value(true);
 
 	if (ctx.chaperone.valid)
 	{
