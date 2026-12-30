@@ -611,7 +611,7 @@ static bool MovesWithHead(const std::vector<Sample> &samples)
 		return true;
 	auto middle = mismatch.begin() + mismatch.size() / 2;
 	std::nth_element(mismatch.begin(), middle, mismatch.end());
-	return *middle < 0.5;
+	return *middle < 0.22;
 }
 
 static Eigen::Vector3d ComputeRefToTargetOffset(const std::vector<Sample> &samples, const Eigen::Matrix3d &calRot, const Eigen::Vector3d &calTrans, double calScale)

@@ -481,6 +481,31 @@ void UserInterface::RenderFooter()
 
 // -----------------------------------------------------------------------------------------
 
+static void DrawTextInCircle(ImDrawList* dl, ImFont* font, float designSize, ImVec2 center, float radius, float top, float lineH, unsigned color, const char* text)
+{
+	text = loc::tr(text);
+	const char* end = text + std::strlen(text);
+	auto room = [&](float y) {
+		const float dy = std::max(std::abs(y - center.y), std::abs(y + lineH - center.y));
+		return std::max(px(60.0f), 2.0f * std::sqrt(std::max(0.0f, radius * radius - dy * dy)));
+	};
+
+	const float total = TextSize(font, designSize, text).x;
+	const float lines = std::ceil(total / room(top + (total > room(top) ? lineH : 0.0f)));
+	const float even = lines > 1.0f ? total / lines * 1.15f : total + 1.0f;
+	for (float y = top; text < end; y += lineH)
+	{
+		const char* stop = font->CalcWordWrapPosition(FontPx(designSize), text, end, std::min(room(y), even));
+		if (stop <= text)
+			stop = end;
+		const std::string line(text, stop);
+		DrawTextCentered(dl, font, designSize, ImVec2(center.x, y + lineH * 0.5f), color, line.c_str());
+		text = stop;
+		while (*text == ' ')
+			text++;
+	}
+}
+
 void UserInterface::RenderCalibration(const Status& status)
 {
 	ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -541,7 +566,7 @@ void UserInterface::RenderCalibration(const Status& status)
 
 	DrawTextCentered(dl, F.regular, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, status.headline.c_str());
 	y += lineH;
-	DrawTextCentered(dl, F.mono, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, status.detail.c_str());
+	DrawTextInCircle(dl, status.detail == CalCtx.trackerSerial ? F.mono : F.regular, 12.0f, c, d * 0.5f - px(18.0f), y, lineH, status.color, status.detail.c_str());
 
 	// Buttons below the circle
 	ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + d * 0.5f + px(28.0f)));
