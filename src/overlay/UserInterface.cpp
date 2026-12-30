@@ -561,8 +561,18 @@ void UserInterface::RenderCalibration(const Status& status)
 			widths.push_back(2.0f * std::sqrt(std::max(0.0f, inner * inner - edge * edge)));
 		}
 		detail = BreakLines(detailFont, 12.0f, loc::tr(status.detail.c_str()), widths);
-		if ((int)detail.size() <= extraLines + 1)
-			break;
+		if ((int)detail.size() > extraLines + 1)
+			continue;
+		for (int step = 0; step < 12 && detail.size() > 1; step++)
+		{
+			for (float& width : widths)
+				width *= 0.95f;
+			std::vector<std::string> tighter = BreakLines(detailFont, 12.0f, loc::tr(status.detail.c_str()), widths);
+			if (tighter.size() > detail.size())
+				break;
+			detail = tighter;
+		}
+		break;
 	}
 	extraLines = std::min(extraLines, 3);
 	float y = c.y - (stackH + extraLines * lineH) * 0.5f;
