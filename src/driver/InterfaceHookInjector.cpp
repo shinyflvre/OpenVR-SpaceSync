@@ -15,32 +15,31 @@ static Hook<void(*)(void*, uint32_t, const vr::DriverPose_t &, uint32_t)>
 static Hook<void(*)(void*, uint32_t, const vr::DriverPose_t &, uint32_t)>
 	TrackedDevicePoseUpdatedHook006("IVRServerDriverHost006::TrackedDevicePoseUpdated");
 
-static void DetourTrackedDevicePoseUpdated005(void* _this, uint32_t unWhichDevice, const vr::DriverPose_t &newPose, uint32_t unPoseStructSize)
+static void ForwardPose(reference::SendFn originalFunc, void* _this, uint32_t unWhichDevice, const vr::DriverPose_t &newPose, uint32_t unPoseStructSize)
 {
 	if (sizeof(vr::DriverPose_t) != unPoseStructSize)
 	{
-		TrackedDevicePoseUpdatedHook005.originalFunc(_this, unWhichDevice, newPose, unPoseStructSize);
+		originalFunc(_this, unWhichDevice, newPose, unPoseStructSize);
 		return;
 	}
 	auto pose = newPose;
+	uint64_t token = g_server.BeginReferencePose(unWhichDevice, newPose, _this, originalFunc);
 	if (g_server.HandleDevicePoseUpdated(unWhichDevice, pose))
 	{
-		TrackedDevicePoseUpdatedHook005.originalFunc(_this, unWhichDevice, pose, unPoseStructSize);
+		originalFunc(_this, unWhichDevice, pose, unPoseStructSize);
 	}
+	if (token != 0)
+		g_server.EndReferencePose(unWhichDevice, token, pose);
+}
+
+static void DetourTrackedDevicePoseUpdated005(void* _this, uint32_t unWhichDevice, const vr::DriverPose_t &newPose, uint32_t unPoseStructSize)
+{
+	ForwardPose(TrackedDevicePoseUpdatedHook005.originalFunc, _this, unWhichDevice, newPose, unPoseStructSize);
 }
 
 static void DetourTrackedDevicePoseUpdated006(void* _this, uint32_t unWhichDevice, const vr::DriverPose_t &newPose, uint32_t unPoseStructSize)
 {
-	if (sizeof(vr::DriverPose_t) != unPoseStructSize)
-	{
-		TrackedDevicePoseUpdatedHook006.originalFunc(_this, unWhichDevice, newPose, unPoseStructSize);
-		return;
-	}
-	auto pose = newPose;
-	if (g_server.HandleDevicePoseUpdated(unWhichDevice, pose))
-	{
-		TrackedDevicePoseUpdatedHook006.originalFunc(_this, unWhichDevice, pose, unPoseStructSize);
-	}
+	ForwardPose(TrackedDevicePoseUpdatedHook006.originalFunc, _this, unWhichDevice, newPose, unPoseStructSize);
 }
 
 static void *DetourGetGenericInterface(void* _this, const char *pchInterfaceVersion, vr::EVRInitError *peError)

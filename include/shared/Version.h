@@ -2,4 +2,6 @@
 
 #pragma once
 
-#define SPACECAL_VERSION_STRING "9"
+#ifndef SPACESYNC_VERSION
+#define SPACESYNC_VERSION "dev"
+#endif

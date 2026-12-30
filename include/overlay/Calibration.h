@@ -83,6 +83,8 @@ struct CalibrationContext
 	int dynamicPowerMode = 0;
 	bool basestationManagement = true;
 	bool allowSameSpaceCalibration = false;
+	std::string pickedTracker;
+	std::string pickedTrackerNoHead;
 	bool disableVoiceHelp = false;
 	int language = 0;
 
@@ -163,6 +165,8 @@ struct CalibrationContext
 		return 1;
 	}
 
+	std::string& PickedDevice() { return noHeadTracker ? pickedTrackerNoHead : pickedTracker; }
+
 	int SequenceStepCount() const { return SequenceCycle * SequencePasses(); }
 	double SequenceSeconds() const { return SequenceStepCount() * StepSeconds; }
 
@@ -205,6 +209,7 @@ extern CalibrationContext CalCtx;
 
 void InitCalibrator();
 bool DriverConnected();
+bool IsCalibrationCandidate(uint32_t id);
 void CalibrationTick(double time);
 void UpdateOpenHouseDetection(double time);
 void StartCalibration();

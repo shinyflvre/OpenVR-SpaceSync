@@ -72,7 +72,7 @@ Compatibility inherited from SpaceOverride includes PICO Connect, Virtual Deskto
 
 2. Open SpaceSync (desktop window or SteamVR dashboard) and click the big circle.
 
-3. If you have more than one tracker, it first asks you to move your head so it can identify the tracker mounted on the headset.
+3. If you have more than one tracker, it first asks you to move your head so it can identify the tracker mounted on the headset. To skip that, pick the tracker in the dropdown below the circle before you start. Shake a tracker and its entry lights up. In HMD Driven + No Tracker mode the dropdown also lists your controllers.
 
 4. Follow the wizard: look left, straight, right, straight, up, straight, down, straight. Use smooth movements and take your time. You do not necessarily need to follow the wizard exactly and can speed up the sequence if you want to. The wizard mainly helps new users through calibration.
 
@@ -105,6 +105,8 @@ build.bat nopack     build and copy only
 
 build.bat clean      wipe the build folder first
 ```
+
+Set the version number in the `VERSION` line at the top of `build.bat`. It shows up in the app, in `spacesync_driver.log` and in the installer.
 
 The installer lands in `dev-resources\SpaceSync_Installer.exe`. Git submodules are pulled automatically if they are missing.
 

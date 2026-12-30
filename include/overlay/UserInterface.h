@@ -8,6 +8,7 @@
 
 #include <openvr.h>
 
+#include "MotionMeter.h"
 #include "TrackingPreview.h"
 
 struct VRDevice
@@ -61,6 +62,7 @@ private:
 	WindowAction RenderTitleBar();
 	void RenderTabs();
 	void RenderCalibration(const Status& status);
+	void RenderDevicePicker(float designWidth);
 	void RenderPreview();
 	void RenderLighthouse();
 	void RenderEdit(const Status& status);
@@ -73,6 +75,7 @@ private:
 
 	Tab tab_ = Tab::Calibration;
 	TrackingPreview preview_;
+	MotionMeter motion_[vr::k_unMaxTrackedDeviceCount];
 	bool closing_ = false;
 	bool overlayInput_ = false;
 	bool smoothingDirty_ = false;

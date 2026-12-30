@@ -44,6 +44,11 @@ void IPCServer::HandleRequest(const protocol::Request &request, protocol::Respon
 		response.type = protocol::ResponseSuccess;
 		break;
 
+	case protocol::RequestGetReferencePositions:
+		driver->GetReferencePositions(response.referencePositions);
+		response.type = protocol::ResponseReferencePositions;
+		break;
+
 	default:
 		LOG("Invalid IPC request: %d", request.type);
 		break;

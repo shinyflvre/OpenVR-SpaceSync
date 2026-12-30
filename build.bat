@@ -1,8 +1,13 @@
 REM Added by Shinyflvres, 2026-08-23. Part of SpaceSync, a modified version of OpenVR-SpaceOverride by Nyabsi (AGPL-3.0). See NOTICE.md
 @echo off
 setlocal EnableDelayedExpansion
+
+set "VERSION=2.8.0"
+
 REM ---------------------------------------------------------------------------
 REM SpaceSync: build everything + create the NSIS installer.
+REM
+REM   VERSION above        shown in the app, the driver log and the installer
 REM
 REM   build.bat            configure (if needed) + build + copy + installer
 REM   build.bat clean      delete out\build\x64-release first, then do the above
@@ -25,6 +30,22 @@ for %%a in (%*) do (
 )
 
 cd /d "%ROOT%"
+
+if not defined VERSION (
+    echo [build] VERSION is empty, set it at the top of build.bat
+    goto :fail
+)
+set "VERSION_META=%VERSION%"
+for %%c in (a b c d e f g h i j k l m n o p q r s t u v w x y z - + _) do set "VERSION_META=!VERSION_META:%%c=!"
+set "V1=0" & set "V2=0" & set "V3=0" & set "V4=0"
+for /f "tokens=1-4 delims=. " %%a in ("!VERSION_META!") do (
+    if not "%%a"=="" set "V1=%%a"
+    if not "%%b"=="" set "V2=%%b"
+    if not "%%c"=="" set "V3=%%c"
+    if not "%%d"=="" set "V4=%%d"
+)
+set "VERSION_META=%V1%.%V2%.%V3%.%V4%"
+echo [build] SpaceSync version: %VERSION%
 
 REM --- Visual Studio developer environment (cl.exe, cmake, ninja) -------------
 if not defined VSINSTALLDIR (
@@ -85,7 +106,10 @@ if "%DO_CLEAN%"=="1" if exist "%BUILD_DIR%" (
 
 if not exist "%BUILD_DIR%\build.ninja" (
     echo [build] Configuring preset %PRESET% ...
-    cmake --preset %PRESET%
+    cmake --preset %PRESET% "-DSPACESYNC_VERSION=%VERSION%"
+    if errorlevel 1 goto :fail
+) else (
+    cmake -S "%ROOT%" -B "%BUILD_DIR%" "-DSPACESYNC_VERSION=%VERSION%" >nul
     if errorlevel 1 goto :fail
 )
 
@@ -130,7 +154,7 @@ if "%DO_PACK%"=="0" (
 REM --- Installer --------------------------------------------------------------------
 echo [build] Building installer ...
 pushd "%ROOT%\dev-resources"
-"%MAKENSIS%" installer.nsi
+"%MAKENSIS%" "/DAPP_VERSION=%VERSION%" "/DAPP_VERSION_META=%VERSION_META%" installer.nsi
 set "NSIS_RC=%ERRORLEVEL%"
 popd
 if not "%NSIS_RC%"=="0" goto :fail

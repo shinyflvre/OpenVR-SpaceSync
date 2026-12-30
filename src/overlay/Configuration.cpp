@@ -137,6 +137,9 @@ static void ParseProfile(CalibrationContext &ctx, std::istream &stream)
 	else
 		ctx.allowSameSpaceCalibration = false;
 
+	ctx.pickedTracker = obj["pickedTracker"].is<std::string>() ? obj["pickedTracker"].get<std::string>() : std::string();
+	ctx.pickedTrackerNoHead = obj["pickedTrackerNoHead"].is<std::string>() ? obj["pickedTrackerNoHead"].get<std::string>() : std::string();
+
 	if (obj["lhSmoothing"].is<double>())
 	{
 		ctx.lighthouseSmoothing = obj["lhSmoothing"].get<double>();
@@ -244,6 +247,10 @@ static void ParseProfile(CalibrationContext &ctx, std::istream &stream)
 		}
 	}
 	ctx.tiltFingerprint = obj["tiltFingerprint"].is<std::string>() ? obj["tiltFingerprint"].get<std::string>() : std::string();
+	bool rawFingerprint = obj["tiltFingerprintRaw"].is<bool>() && obj["tiltFingerprintRaw"].get<bool>();
+	size_t distancesAt = ctx.tiltFingerprint.rfind('|');
+	if (!rawFingerprint && distancesAt != std::string::npos)
+		ctx.tiltFingerprint.erase(distancesAt + 1);
 	ctx.tiltSessionEntry = -1;
 	ctx.tiltStepsRecorded = 0;
 
@@ -322,6 +329,8 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	profile["dynPowerMode"].set<double>(dynPowerMode);
 	profile["bsManagement"].set<bool>(ctx.basestationManagement);
 	profile["allowSameSpaceCal"].set<bool>(ctx.allowSameSpaceCalibration);
+	profile["pickedTracker"].set<std::string>(ctx.pickedTracker);
+	profile["pickedTrackerNoHead"].set<std::string>(ctx.pickedTrackerNoHead);
 	double lhSmoothing = ctx.lighthouseSmoothing;
 	profile["lhSmoothing"].set<double>(lhSmoothing);
 	double latencyComp = ctx.latencyCompensation;
@@ -375,6 +384,7 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	}
 	profile["tiltHistory"].set<picojson::array>(tiltHistory);
 	profile["tiltFingerprint"].set<std::string>(ctx.tiltFingerprint);
+	profile["tiltFingerprintRaw"] = picojson::value(true);
 
 	if (ctx.chaperone.valid)
 	{

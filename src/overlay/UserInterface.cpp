@@ -25,6 +25,7 @@ float UserInterface::sLangZoneMinX = 0.0f;
 float UserInterface::sLangZoneMaxX = 0.0f;
 
 static const char* kCreditLine = "SpaceSync Beta by Shinyflvres. A modified version of OpenVR-SpaceOverride by Nyabsi (AGPL-3.0). Thanks to tach/pushrax for SpaceCalibrator.";
+static const char* kVersionLabel = "v" SPACESYNC_VERSION;
 
 namespace
 {
@@ -473,10 +474,39 @@ void UserInterface::RenderFooter()
 	dl->AddRectFilled(ImVec2(wp.x, wp.y + y0), ImVec2(wp.x + W, wp.y + H), Col(P.titleBar));
 	dl->AddRectFilled(ImVec2(wp.x, wp.y + y0), ImVec2(wp.x + W, wp.y + y0 + 1.0f), Col(P.border));
 	DrawText(dl, F.regular, 11.5f, ImVec2(wp.x + px(24.0f + PageInset()), wp.y + y0 + px(9.0f)), P.textFooter, kCreditLine);
+	ImVec2 vs = TextSize(F.medium, 11.5f, kVersionLabel);
+	DrawText(dl, F.medium, 11.5f, ImVec2(wp.x + W - px(24.0f + PageInset()) - vs.x, wp.y + y0 + px(9.0f)), P.textMuted, kVersionLabel);
 	ImGui::Dummy(ImVec2(W, H - y0));
 }
 
 // -----------------------------------------------------------------------------------------
+
+static std::vector<std::string> BreakLines(ImFont* font, float designSize, const char* text, const std::vector<float>& widths)
+{
+	std::vector<std::string> pieces;
+	for (const char* p = text; *p;)
+	{
+		unsigned int c = 0;
+		const int n = std::max(1, ImTextCharFromUtf8(&c, p, nullptr));
+		const bool ideograph = c >= 0x2E80 && !(c >= 0xAC00 && c <= 0xD7AF);
+		const bool sticks = c == 0x3001 || c == 0x3002 || c == 0x30FC || c == 0xFF0C || c == 0xFF01 || c == 0xFF09 || c == 0x300D;
+		const bool afterBreak = !pieces.empty() && (pieces.back().back() == ' ' || (unsigned char)pieces.back()[0] >= 0xE2);
+		if (pieces.empty() || (!sticks && (ideograph || afterBreak)))
+			pieces.emplace_back();
+		pieces.back().append(p, n);
+		p += n;
+	}
+
+	std::vector<std::string> lines(1);
+	for (const std::string& piece : pieces)
+	{
+		const float width = widths[std::min(lines.size(), widths.size()) - 1];
+		if (!lines.back().empty() && TextSize(font, designSize, (lines.back() + piece).c_str()).x > width)
+			lines.emplace_back();
+		lines.back() += piece;
+	}
+	return lines;
+}
 
 void UserInterface::RenderCalibration(const Status& status)
 {
@@ -517,7 +547,35 @@ void UserInterface::RenderCalibration(const Status& status)
 	// Text stack inside the circle
 	const float lineH = px(18.0f);  // 12px text with line-height 1.5
 	const float stackH = px(28 + 14 + 19 + 6 + 12.5f + 20 + 1 + 16) + 3.0f * lineH + px(12.0f) + 2.0f * lineH;
-	float y = c.y - stackH * 0.5f;
+	ImFont* detailFont = status.detail == CalCtx.trackerSerial ? F.mono : F.regular;
+	std::vector<std::string> detail;
+	int extraLines = 0;
+	for (; extraLines <= 3; extraLines++)
+	{
+		const float inner = d * 0.5f - px(16.0f);
+		const float top = c.y + (stackH + extraLines * lineH) * 0.5f - (extraLines + 1) * lineH;
+		std::vector<float> widths;
+		for (int i = 0; i <= extraLines; i++)
+		{
+			const float edge = top + (i + 1) * lineH - c.y;
+			widths.push_back(2.0f * std::sqrt(std::max(0.0f, inner * inner - edge * edge)));
+		}
+		detail = BreakLines(detailFont, 12.0f, loc::tr(status.detail.c_str()), widths);
+		if ((int)detail.size() > extraLines + 1)
+			continue;
+		for (int step = 0; step < 12 && detail.size() > 1; step++)
+		{
+			for (float& width : widths)
+				width *= 0.95f;
+			std::vector<std::string> tighter = BreakLines(detailFont, 12.0f, loc::tr(status.detail.c_str()), widths);
+			if (tighter.size() > detail.size())
+				break;
+			detail = tighter;
+		}
+		break;
+	}
+	extraLines = std::min(extraLines, 3);
+	float y = c.y - (stackH + extraLines * lineH) * 0.5f;
 
 	DrawIcon(dl, calibrated ? Icon::Check : Icon::Ring, ImVec2(c.x, y + px(14.0f)), 26.0f, Col(calibrated ? P.green : P.link), 2.2f);
 	y += px(28.0f + 14.0f);
@@ -538,7 +596,11 @@ void UserInterface::RenderCalibration(const Status& status)
 
 	DrawTextCentered(dl, F.regular, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, status.headline.c_str());
 	y += lineH;
-	DrawTextCentered(dl, F.mono, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, status.detail.c_str());
+	for (const std::string& line : detail)
+	{
+		DrawTextCentered(dl, detailFont, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, line.c_str());
+		y += lineH;
+	}
 
 	// Buttons below the circle
 	ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + d * 0.5f + px(28.0f)));
@@ -547,15 +609,18 @@ void UserInterface::RenderCalibration(const Status& status)
 	ButtonOpts remove;
 	remove.enabled = calibrated;
 	remove.hoverBorder = P.dangerBorder;
+	const float pickerW = 310.0f;
 	float editW = TextSize(F.medium, 13.0f, "Edit Calibration").x + px(36.0f);
 	float removeW = TextSize(F.medium, 13.0f, "Remove Calibration").x + px(36.0f);
-	float total = editW + px(8.0f) + removeW;
+	float total = editW + px(8.0f) + px(pickerW) + px(8.0f) + removeW;
 	ImGui::SetCursorScreenPos(ImVec2(c.x - total * 0.5f, ImGui::GetCursorScreenPos().y));
 	if (Button("Edit Calibration", edit))
 	{
 		editView_ = true;
 		CalCtx.state = CalibrationState::Editing;
 	}
+	ImGui::SameLine(0.0f, px(8.0f));
+	RenderDevicePicker(pickerW);
 	ImGui::SameLine(0.0f, px(8.0f));
 	if (Button("Remove Calibration", remove))
 		confirmRemove_ = true;
@@ -572,6 +637,175 @@ void UserInterface::RenderCalibration(const Status& status)
 	}
 
 	VSpace(16.0f);
+}
+
+void UserInterface::RenderDevicePicker(float designWidth)
+{
+	struct Entry
+	{
+		std::string serial;
+		std::string model;
+		const char* note = nullptr;
+		float glow = 0.0f;
+	};
+
+	std::string& picked = CalCtx.PickedDevice();
+	const bool vrReady = vr::VRSystem() != nullptr;
+
+	std::vector<Entry> entries(1);
+	entries[0].model = "Automatic (move your head)";
+	int current = 0;
+	if (vrReady)
+	{
+		vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+		vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseRawAndUncalibrated, 0.0f, poses, vr::k_unMaxTrackedDeviceCount);
+		const double now = ImGui::GetTime();
+		char buffer[vr::k_unMaxPropertyStringSize];
+		for (uint32_t id = 0; id < vr::k_unMaxTrackedDeviceCount; ++id)
+		{
+			if (!vr::VRSystem()->IsTrackedDeviceConnected(id) || !IsCalibrationCandidate(id))
+				continue;
+			Entry e;
+			buffer[0] = '\0';
+			vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_SerialNumber_String, buffer, sizeof buffer);
+			e.serial = buffer;
+			if (e.serial.empty())
+				continue;
+			buffer[0] = '\0';
+			vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_ModelNumber_String, buffer, sizeof buffer);
+			e.model = buffer;
+			e.glow = motion_[id].update(poses[id], now);
+			if (!poses[id].bPoseIsValid)
+				e.note = "not tracking";
+			if (e.serial == picked)
+				current = (int)entries.size();
+			entries.push_back(e);
+		}
+	}
+	if (!picked.empty() && current == 0)
+	{
+		Entry e;
+		e.serial = picked;
+		e.model = picked;
+		e.note = vrReady ? "not connected" : nullptr;
+		current = (int)entries.size();
+		entries.push_back(e);
+	}
+
+	const float r = px(4.0f);
+	const float w = px(designWidth);
+	const float textH = TextSize(F.medium, 13.0f, "Ag").y;
+	const float frameH = textH + 2.0f * px(9.0f);
+	const float rowH = textH + 2.0f * px(9.0f);
+	const float listPad = px(4.0f);
+
+	auto drawEntry = [&](ImDrawList* dl, const Entry& e, ImVec2 p, float height, float right, bool bright)
+	{
+		const float cy = p.y + height * 0.5f;
+		float x = p.x + px(12.0f);
+		if (!e.serial.empty())
+		{
+			const ImVec2 dot(x + px(4.0f), cy);
+			if (e.glow > 0.0f)
+				dl->AddCircleFilled(dot, px(4.0f + 4.0f * e.glow), Col(P.green, 0.35f * e.glow), 20);
+			dl->AddCircleFilled(dot, px(3.5f), Col(P.checkBorder), 16);
+			if (e.glow > 0.0f)
+				dl->AddCircleFilled(dot, px(3.5f), Col(P.green, e.glow), 16);
+			x += px(18.0f);
+		}
+		const char* side = e.note ? e.note : (e.serial != e.model ? e.serial.c_str() : "");
+		ImFont* sideFont = e.note ? F.regular : F.mono;
+		const ImVec2 ss = TextSize(sideFont, 11.5f, side);
+		DrawText(dl, sideFont, 11.5f, ImVec2(right - ss.x, cy - ss.y * 0.5f), e.note ? P.yellow : (e.glow > 0.3f ? P.textStrong : P.textDim), side);
+		dl->PushClipRect(ImVec2(x, p.y), ImVec2(right - ss.x - px(8.0f), p.y + height), true);
+		DrawText(dl, F.medium, 13.0f, ImVec2(x, cy - textH * 0.5f), bright || e.glow > 0.3f ? P.textBright : P.text, e.model.c_str());
+		dl->PopClipRect();
+	};
+
+	ImGui::PushID("device_picker");
+	const bool wasOpen = ImGui::IsPopupOpen("##list");
+	const ImVec2 f0 = ImGui::GetCursorScreenPos();
+	const ImVec2 f1(f0.x + w, f0.y + frameH);
+	ImGui::InvisibleButton("##frame", ImVec2(w, frameH));
+	const bool hovered = vrReady && HoverHand();
+	if (vrReady && ImGui::IsItemClicked() && !wasOpen)
+		ImGui::OpenPopup("##list");
+	const bool active = hovered || wasOpen;
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	dl->AddRectFilled(f0, f1, Col(active ? P.buttonHover : P.button), r);
+	dl->AddRect(f0, f1, Col(vrReady ? P.borderButton : P.borderStrong), r);
+	drawEntry(dl, entries[current], f0, frameH, f1.x - px(30.0f), active);
+	{
+		const ImVec2 c(f1.x - px(16.0f), f0.y + frameH * 0.5f);
+		const float s = px(4.0f), dir = wasOpen ? 1.0f : -1.0f;
+		const ImU32 col = Col(active ? P.textBright : (vrReady ? P.textButton : P.textDisabled));
+		dl->AddLine(ImVec2(c.x - s, c.y - dir * s * 0.5f), ImVec2(c.x, c.y + dir * s * 0.5f), col, px(1.5f));
+		dl->AddLine(ImVec2(c.x, c.y + dir * s * 0.5f), ImVec2(c.x + s, c.y - dir * s * 0.5f), col, px(1.5f));
+	}
+
+	const int count = (int)entries.size();
+	const int visible = std::min(count, 9);
+	const float hintH = TextSize(F.regular, 11.5f, "Ag").y + px(14.0f);
+	const float listH = hintH + rowH * visible + 2.0f * listPad;
+	ImGui::SetNextWindowPos(ImVec2(f0.x, f0.y - px(4.0f) - listH));
+	ImGui::SetNextWindowSize(ImVec2(w, listH));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, r);
+	ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
+	ImGui::PushStyleColor(ImGuiCol_PopupBg, ColV(P.button));
+	ImGui::PushStyleColor(ImGuiCol_Border, ColV(P.borderButton));
+	if (ImGui::BeginPopup("##list", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+	{
+		ImDrawList* pl = ImGui::GetWindowDrawList();
+		const ImVec2 w0 = ImGui::GetWindowPos();
+		DrawText(pl, F.regular, 11.5f, ImVec2(w0.x + px(12.0f), w0.y + px(8.0f)), P.textMuted, "Shake a device to light it up");
+		pl->AddRectFilled(ImVec2(w0.x + 1.0f, w0.y + hintH - 1.0f), ImVec2(w0.x + w - 1.0f, w0.y + hintH), Col(P.borderButton));
+
+		ImGui::SetCursorScreenPos(ImVec2(w0.x, w0.y + hintH + listPad));
+		if (ImGui::BeginChild("##rows", ImVec2(w, rowH * visible)))
+		{
+			ImDrawList* rl = ImGui::GetWindowDrawList();
+			const float rowW = ImGui::GetContentRegionAvail().x;
+			for (int i = 0; i < count; i++)
+			{
+				const Entry& e = entries[i];
+				const ImVec2 r0 = ImGui::GetCursorScreenPos();
+				ImGui::PushID(e.serial.c_str());
+				ImGui::InvisibleButton("##item", ImVec2(rowW, rowH));
+				ImGui::PopID();
+				const bool rowHovered = HoverHand();
+				const ImVec2 a(r0.x + listPad, r0.y + px(1.0f)), b(r0.x + rowW - listPad, r0.y + rowH - px(1.0f));
+				if (rowHovered)
+					rl->AddRectFilled(a, b, Col(P.stepHover), r);
+				if (e.glow > 0.0f)
+				{
+					rl->AddRectFilled(a, b, Col(P.green, 0.30f * e.glow), r);
+					rl->AddRect(a, b, Col(P.green, e.glow), r, 0, px(1.2f));
+				}
+				drawEntry(rl, e, r0, rowH, r0.x + rowW - px(30.0f), rowHovered || i == current);
+				if (i == current)
+					DrawIcon(rl, Icon::Check, ImVec2(r0.x + rowW - px(16.0f), r0.y + rowH * 0.5f), 11.0f, Col(P.textBright), 1.6f);
+				if (ImGui::IsItemClicked())
+				{
+					if (i != current)
+					{
+						picked = e.serial;
+						SaveProfile(CalCtx);
+					}
+					ImGui::CloseCurrentPopup();
+				}
+			}
+		}
+		ImGui::EndChild();
+		ImGui::EndPopup();
+	}
+	ImGui::PopStyleColor(2);
+	ImGui::PopStyleVar(4);
+	ImGui::PopID();
+
+	ImGui::SetCursorScreenPos(f0);
+	ImGui::Dummy(ImVec2(w, frameH));
 }
 
 void UserInterface::RenderEdit(const Status& status)
