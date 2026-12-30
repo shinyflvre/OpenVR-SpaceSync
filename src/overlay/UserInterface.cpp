@@ -481,29 +481,31 @@ void UserInterface::RenderFooter()
 
 // -----------------------------------------------------------------------------------------
 
-static void DrawTextInCircle(ImDrawList* dl, ImFont* font, float designSize, ImVec2 center, float radius, float top, float lineH, unsigned color, const char* text)
+static std::vector<std::string> BreakLines(ImFont* font, float designSize, const char* text, const std::vector<float>& widths)
 {
-	text = loc::tr(text);
-	const char* end = text + std::strlen(text);
-	auto room = [&](float y) {
-		const float dy = std::max(std::abs(y - center.y), std::abs(y + lineH - center.y));
-		return std::max(px(60.0f), 2.0f * std::sqrt(std::max(0.0f, radius * radius - dy * dy)));
-	};
-
-	const float total = TextSize(font, designSize, text).x;
-	const float lines = std::ceil(total / room(top + (total > room(top) ? lineH : 0.0f)));
-	const float even = lines > 1.0f ? total / lines * 1.15f : total + 1.0f;
-	for (float y = top; text < end; y += lineH)
+	std::vector<std::string> pieces;
+	for (const char* p = text; *p;)
 	{
-		const char* stop = font->CalcWordWrapPosition(FontPx(designSize), text, end, std::min(room(y), even));
-		if (stop <= text)
-			stop = end;
-		const std::string line(text, stop);
-		DrawTextCentered(dl, font, designSize, ImVec2(center.x, y + lineH * 0.5f), color, line.c_str());
-		text = stop;
-		while (*text == ' ')
-			text++;
+		unsigned int c = 0;
+		const int n = std::max(1, ImTextCharFromUtf8(&c, p, nullptr));
+		const bool ideograph = c >= 0x2E80 && !(c >= 0xAC00 && c <= 0xD7AF);
+		const bool sticks = c == 0x3001 || c == 0x3002 || c == 0x30FC || c == 0xFF0C || c == 0xFF01 || c == 0xFF09 || c == 0x300D;
+		const bool afterBreak = !pieces.empty() && (pieces.back().back() == ' ' || (unsigned char)pieces.back()[0] >= 0xE2);
+		if (pieces.empty() || (!sticks && (ideograph || afterBreak)))
+			pieces.emplace_back();
+		pieces.back().append(p, n);
+		p += n;
 	}
+
+	std::vector<std::string> lines(1);
+	for (const std::string& piece : pieces)
+	{
+		const float width = widths[std::min(lines.size(), widths.size()) - 1];
+		if (!lines.back().empty() && TextSize(font, designSize, (lines.back() + piece).c_str()).x > width)
+			lines.emplace_back();
+		lines.back() += piece;
+	}
+	return lines;
 }
 
 void UserInterface::RenderCalibration(const Status& status)
@@ -545,7 +547,25 @@ void UserInterface::RenderCalibration(const Status& status)
 	// Text stack inside the circle
 	const float lineH = px(18.0f);  // 12px text with line-height 1.5
 	const float stackH = px(28 + 14 + 19 + 6 + 12.5f + 20 + 1 + 16) + 3.0f * lineH + px(12.0f) + 2.0f * lineH;
-	float y = c.y - stackH * 0.5f;
+	ImFont* detailFont = status.detail == CalCtx.trackerSerial ? F.mono : F.regular;
+	std::vector<std::string> detail;
+	int extraLines = 0;
+	for (; extraLines <= 3; extraLines++)
+	{
+		const float inner = d * 0.5f - px(16.0f);
+		const float top = c.y + (stackH + extraLines * lineH) * 0.5f - (extraLines + 1) * lineH;
+		std::vector<float> widths;
+		for (int i = 0; i <= extraLines; i++)
+		{
+			const float edge = top + (i + 1) * lineH - c.y;
+			widths.push_back(2.0f * std::sqrt(std::max(0.0f, inner * inner - edge * edge)));
+		}
+		detail = BreakLines(detailFont, 12.0f, loc::tr(status.detail.c_str()), widths);
+		if ((int)detail.size() <= extraLines + 1)
+			break;
+	}
+	extraLines = std::min(extraLines, 3);
+	float y = c.y - (stackH + extraLines * lineH) * 0.5f;
 
 	DrawIcon(dl, calibrated ? Icon::Check : Icon::Ring, ImVec2(c.x, y + px(14.0f)), 26.0f, Col(calibrated ? P.green : P.link), 2.2f);
 	y += px(28.0f + 14.0f);
@@ -566,7 +586,11 @@ void UserInterface::RenderCalibration(const Status& status)
 
 	DrawTextCentered(dl, F.regular, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, status.headline.c_str());
 	y += lineH;
-	DrawTextInCircle(dl, status.detail == CalCtx.trackerSerial ? F.mono : F.regular, 12.0f, c, d * 0.5f - px(18.0f), y, lineH, status.color, status.detail.c_str());
+	for (const std::string& line : detail)
+	{
+		DrawTextCentered(dl, detailFont, 12.0f, ImVec2(c.x, y + lineH * 0.5f), status.color, line.c_str());
+		y += lineH;
+	}
 
 	// Buttons below the circle
 	ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + d * 0.5f + px(28.0f)));
