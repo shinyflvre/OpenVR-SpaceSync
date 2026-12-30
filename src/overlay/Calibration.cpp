@@ -136,6 +136,14 @@ static std::string GetDeviceTrackingSystem(uint32_t id)
 	return std::string(system);
 }
 
+bool IsCalibrationCandidate(uint32_t id)
+{
+	auto deviceClass = vr::VRSystem()->GetTrackedDeviceClass(id);
+	if (deviceClass != vr::TrackedDeviceClass_GenericTracker && !(CalCtx.noHeadTracker && deviceClass == vr::TrackedDeviceClass_Controller))
+		return false;
+	return CalCtx.allowSameSpaceCalibration || GetDeviceTrackingSystem(id) != GetDeviceTrackingSystem(vr::k_unTrackedDeviceIndex_Hmd);
+}
+
 static std::string GetDeviceModelNumber(uint32_t id)
 {
 	char model[vr::k_unMaxPropertyStringSize] = {};
@@ -585,6 +593,25 @@ static double SecondAxisVariance(const std::vector<Sample> &samples)
 
 	Eigen::SelfAdjointEigenSolver<Eigen::Matrix4d> solver(cov);
 	return solver.eigenvalues()(1);
+}
+
+static bool MovesWithHead(const std::vector<Sample> &samples)
+{
+	std::vector<double> mismatch;
+	for (size_t i = 0; i < samples.size(); i++)
+		for (size_t j = 0; j < i; j++)
+		{
+			double head = AngleFromRotationMatrix3(samples[i].ref.rot * samples[j].ref.rot.transpose());
+			if (head <= 0.35)
+				continue;
+			double device = AngleFromRotationMatrix3(samples[i].target.rot * samples[j].target.rot.transpose());
+			mismatch.push_back(std::fabs(device - head) / head);
+		}
+	if (mismatch.size() < 50)
+		return true;
+	auto middle = mismatch.begin() + mismatch.size() / 2;
+	std::nth_element(mismatch.begin(), middle, mismatch.end());
+	return *middle < 0.5;
 }
 
 static Eigen::Vector3d ComputeRefToTargetOffset(const std::vector<Sample> &samples, const Eigen::Matrix3d &calRot, const Eigen::Vector3d &calTrans, double calScale)
@@ -1623,24 +1650,28 @@ void CalibrationTick(double time)
 			return;
 		}
 
-		std::string hmdSystem = GetDeviceTrackingSystem(vr::k_unTrackedDeviceIndex_Hmd);
-
 		Detection.Clear();
 		for (uint32_t id = 0; id < vr::k_unMaxTrackedDeviceCount; ++id)
 		{
-			auto deviceClass = vr::VRSystem()->GetTrackedDeviceClass(id);
+			if (IsCalibrationCandidate(id) && ctx.devicePoses[id].bPoseIsValid)
+				Detection.candidates.push_back(id);
+		}
 
-			bool usable = deviceClass == vr::TrackedDeviceClass_GenericTracker
-				|| (ctx.noHeadTracker && deviceClass == vr::TrackedDeviceClass_Controller);
-			if (!usable)
-				continue;
-			if (!ctx.devicePoses[id].bPoseIsValid)
-				continue;
-
-			if (!ctx.allowSameSpaceCalibration && GetDeviceTrackingSystem(id) == hmdSystem)
-				continue;
-
-			Detection.candidates.push_back(id);
+		if (!ctx.PickedDevice().empty())
+		{
+			uint32_t pickedID = vr::k_unTrackedDeviceIndexInvalid;
+			for (uint32_t id : Detection.candidates)
+				if (GetDeviceSerial(id) == ctx.PickedDevice())
+					pickedID = id;
+			Detection.Clear();
+			if (pickedID == vr::k_unTrackedDeviceIndexInvalid)
+			{
+				ctx.state = CalibrationState::None;
+				CalCtx.Log("The selected device is not connected or not tracking, aborting! Turn it on or set the selection back to Automatic.\n");
+				return;
+			}
+			BeginSamplingPhase(ctx, pickedID, time);
+			return;
 		}
 
 		if (Detection.candidates.empty())
@@ -1780,6 +1811,12 @@ void CalibrationTick(double time)
 			return;
 		}
 
+		if (!ctx.PickedDevice().empty() && !MovesWithHead(samples))
+		{
+			CalCtx.Log("The selected device did not move with your head, aborting! Previous calibration restored. Pick the device that is on your head.\n");
+			AbortAndRestoreProfile(ctx);
+			return;
+		}
 
 		double axisVariance = SecondAxisVariance(samples);
 		if (axisVariance < AxisVarianceThreshold)

@@ -137,6 +137,9 @@ static void ParseProfile(CalibrationContext &ctx, std::istream &stream)
 	else
 		ctx.allowSameSpaceCalibration = false;
 
+	ctx.pickedTracker = obj["pickedTracker"].is<std::string>() ? obj["pickedTracker"].get<std::string>() : std::string();
+	ctx.pickedTrackerNoHead = obj["pickedTrackerNoHead"].is<std::string>() ? obj["pickedTrackerNoHead"].get<std::string>() : std::string();
+
 	if (obj["lhSmoothing"].is<double>())
 	{
 		ctx.lighthouseSmoothing = obj["lhSmoothing"].get<double>();
@@ -326,6 +329,8 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	profile["dynPowerMode"].set<double>(dynPowerMode);
 	profile["bsManagement"].set<bool>(ctx.basestationManagement);
 	profile["allowSameSpaceCal"].set<bool>(ctx.allowSameSpaceCalibration);
+	profile["pickedTracker"].set<std::string>(ctx.pickedTracker);
+	profile["pickedTrackerNoHead"].set<std::string>(ctx.pickedTrackerNoHead);
 	double lhSmoothing = ctx.lighthouseSmoothing;
 	profile["lhSmoothing"].set<double>(lhSmoothing);
 	double latencyComp = ctx.latencyCompensation;
