@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "monocypher.h"
+#include "ss_headsets.h"
 
 #define SSL_MAGIC 0x4B4C5353u
 #define SSL_PROTO 1
@@ -17,7 +18,6 @@
 enum { SSL_ASK = 1, SSL_ANSWER = 2, SSL_KNOCK = 3 };
 enum { SSL_HELLO = 1, SSL_CAMERA = 2, SSL_SPOTS = 3, SSL_PONG = 4, SSL_STATE = 5, SSL_REALIGN = 6,
        SSL_PING = 65, SSL_WANT = 66, SSL_RESULT = 67 };
-enum { SSL_GALAXY_XR = 1, SSL_QUEST_PRO = 2 };
 enum { SSL_CAMS_OFF = 0, SSL_CAMS_STARTING = 1, SSL_CAMS_RUNNING = 2, SSL_CAMS_BLOCKED = 3 };
 enum { SSL_SEARCHING = 0, SSL_CHECKING = 1, SSL_ALIGNED = 2, SSL_HOLDING = 3 };
 enum { SSL_LOOK_AROUND = 1, SSL_ONE_STATION = 2, SSL_BRIGHT_LIGHT = 3, SSL_NO_DEVICES = 4, SSL_DISAGREE = 5, SSL_NO_POSE = 6 };

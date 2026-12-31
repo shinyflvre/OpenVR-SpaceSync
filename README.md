@@ -28,7 +28,7 @@ Both modes share the same calibration. Switching is one checkbox and does not re
 
 What you need:
 
-* A rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Other headsets are not supported yet.
+* A rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Other headsets are not supported yet. Want to add yours? See [LightSyncReadme.md](LightSyncReadme.md).
 
 * Base stations 2.0. At least two of them should be in view of the headset now and then.
 

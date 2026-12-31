@@ -96,7 +96,7 @@ namespace camera
 		double delay = 0, delaySigma = 0;
 		double scale = 1, scaleSigma = 0;
 		double clockRate = 0, clockRateSigma = 0;
-		double forecast = 0.06;
+		double forecast = 0;
 	};
 
 	struct Alignment
@@ -127,7 +127,7 @@ namespace camera
 		double missDegrees = -1, sigmaHand = -1;
 	};
 
-	Learned galaxyXrStart();
+	struct HeadsetProfile;
 
 	class Solver
 	{
@@ -145,6 +145,7 @@ namespace camera
 		void device(const DeviceSample& sample);
 		void frame(const Frame& value);
 
+		void useProfile(const HeadsetProfile& value);
 		void useLearned(const Learned& value);
 		bool learned(Learned& out) const;
 		int shifts(StationShift* list, int count) const;

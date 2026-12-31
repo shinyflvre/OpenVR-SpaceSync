@@ -327,7 +327,7 @@ namespace camera
 		m.kind = Message::Connected;
 		m.headset = headset;
 		m.frame.count = static_cast<uint8_t>((std::min<int>)(hello.cameras, maxCameras));
-		m.frame.camera = static_cast<uint8_t>(hello.headset);
+		m.type = hello.headset;
 		post(std::move(m));
 	}
 
@@ -436,16 +436,18 @@ namespace camera
 		switch (m.kind)
 		{
 		case Message::Connected:
-			if (headsetKnown && m.headset != current)
+			if (!headsetKnown || m.headset != current || profile != &profileOf(m.type))
 			{
-				saveLearned();
-				solver->reset();
-				lastValid = false;
-			}
-			if (!headsetKnown || m.headset != current)
-			{
+				if (headsetKnown)
+				{
+					saveLearned();
+					solver->reset();
+					lastValid = false;
+				}
 				current = m.headset;
 				headsetKnown = true;
+				profile = &profileOf(m.type);
+				LOG("Light Sync: headset type %u, profile \"%s\"", static_cast<unsigned>(m.type), profile->name);
 				loadLearned();
 			}
 			lenses.clear();
@@ -478,10 +480,11 @@ namespace camera
 
 	void Source::loadLearned()
 	{
+		solver->useProfile(*profile);
 		std::istringstream text(ReadWhole(folder / (KeyName(current) + ".txt")));
 		std::string name;
 		int version = 0;
-		Learned l;
+		Learned l = profile->start;
 		Alignment a;
 		uint64_t frame = 0;
 		text >> name >> version;
@@ -500,10 +503,8 @@ namespace camera
 				if (frame == heldFrame)
 					solver->seed(a);
 				LOG("Light Sync: values learned in earlier sessions loaded");
-				return;
 			}
 		}
-		solver->useLearned(galaxyXrStart());
 	}
 
 	void Source::saveLearned()

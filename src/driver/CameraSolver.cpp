@@ -3,6 +3,7 @@
 // The sweep plane formulas in planeAngles come from QuestLHSync pull request 62, src/driver/sync.cpp. MIT License, Copyright (c) 2026 CreoleVR.
 
 #include "CameraSolver.h"
+#include "HeadsetProfile.h"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,6 @@ namespace camera
 		constexpr double ticksPerSecond = 48e6;
 		constexpr int channelTicks[maxStations] = { 959000, 957000, 953000, 949000, 947000, 943000, 941000, 939000, 937000, 929000, 919000, 911000, 907000, 901000, 893000, 887000 };
 
-		constexpr uint32_t shortExposureNs = 1000000;
 		constexpr int64_t latestStart = 4000000000000000000;
 		constexpr int ringSize = 17, ringMiddle = 8;
 		constexpr int maxHeads = 1024, maxWaiting = 512, framesPerStep = 24;
@@ -36,7 +36,7 @@ namespace camera
 		constexpr double rhythmChance = 2.0 * rhythmWindow / rhythmBins, rhythmShare = 0.9;
 		constexpr double widestRate = 60.0;
 
-		constexpr double noiseAngle = 0.2 * degree, noiseTime = 0.005, lensAngle = 0.12 * degree;
+		constexpr double noiseTime = 0.005;
 		constexpr double widestTilt = 1.0 * degree, knownTilt = 0.5 * degree, strangeTilt = 2.0 * degree;
 		constexpr double restatedPlace = 0.12, restatedTurn = 3.0 * degree;
 		constexpr double nodeSpacing = 20.0, windowLength = 600.0;
@@ -61,11 +61,10 @@ namespace camera
 		constexpr double leastVoice = 3.5, sureVoice = 5.0, levelSigma = 0.09, levelMost = 10.0;
 		constexpr double returnScore = 18.0, clearScore = 40.0, takeScore = 30.0, returnMargin = 8.0, leastProof = 6.0, returnSigma = 0.25, sureSigma = 0.22, sureScore = 34.0;
 		constexpr int leastMarks = 12, mostTrails = 256, voiceBins = 90, yawBins = 120, mostGlows = 300;
-		constexpr float leastGlow = 12.0f;
 		constexpr double firmTime = 30.0, firmScale = 0.003, firmTilt = 0.1 * degree, firmShare = 0.3, unsteadyTime = 1.0;
 		constexpr int leastSteady = 3, enoughSteady = 30;
 		constexpr double roomReach = 4.05, roomStep = 0.15, handReach = 1.3, footReach = 2.2;
-		constexpr double usualForecast = 0.06, mostForecast = 0.1, forecastStep = 0.02, leastForecastStep = 0.005, forecastGain = 6.0, forecastSigma = 2e-4;
+		constexpr double mostForecast = 0.1, forecastStep = 0.02, leastForecastStep = 0.005, forecastGain = 6.0, forecastSigma = 2e-4;
 
 		const Vector handLever = { 0.4, -0.35, 0.3 };
 		const Vector footLever = { 0.12, -1.6, 0.0 };
@@ -380,6 +379,7 @@ namespace camera
 			Vector turn, turnSigma, head, headSigma;
 			double delay = 0, delaySigma = 0.015, logScale = 0, scaleSigma = 0.035;
 			double tiltX = 0, tiltZ = 0, tiltSigma = widestTilt;
+			double spotNoise = 0, lensNoise = 0;
 		};
 
 		struct Term
@@ -547,8 +547,8 @@ namespace camera
 				e1 = e1 * (1 / length(e1));
 				Vector e2 = cross(d, e1);
 				double r1 = dot(e1, u), r2 = dot(e2, u);
-				double noise = noiseAngle * noiseAngle + o.speed * o.speed * (noiseTime * noiseTime + clockSigma * clockSigma);
-				double lens = lensAngle * lensAngle;
+				double noise = expected.spotNoise * expected.spotNoise + o.speed * o.speed * (noiseTime * noiseTime + clockSigma * clockSigma);
+				double lens = expected.lensNoise * expected.lensNoise;
 				double w = t.weight / (noise + t.crowd * lens) / (1 + (r1 * r1 + r2 * r2) / (noise + lens) / 6);
 				Vector g1 = (e1 - u * r1) * (1 / distance), g2 = (e2 - u * r2) * (1 / distance);
 
@@ -1043,7 +1043,8 @@ namespace camera
 
 	struct Solver::Core
 	{
-		Learned constants = galaxyXrStart();
+		HeadsetProfile profile;
+		Learned constants = profile.start;
 		Learned settled;
 		bool improved = false, forgotten = false;
 		double tiltX = 0, tiltZ = 0, tiltSigma = widestTilt, settledTiltX = 0, settledTiltZ = 0;
@@ -1055,7 +1056,7 @@ namespace camera
 		std::array<bool, maxCameras> started{};
 		std::vector<Place> places;
 		std::deque<HeadPose> heads;
-		double forecast = usualForecast, forecastSeen = -1e300;
+		double forecast = profile.start.forecast, forecastSeen = -1e300;
 		Bend bend;
 		std::deque<WaitingFrame> waiting;
 		std::deque<Sight> sights;
@@ -1205,21 +1206,6 @@ namespace camera
 		void fill(Alignment& out) const;
 		Status status() const;
 	};
-
-	Learned galaxyXrStart()
-	{
-		Learned l;
-		l.turnSigma = { 1.5 * degree, 1.5 * degree, 1.5 * degree };
-		l.head = { 0.061, -0.024, 0.051 };
-		l.headSigma = { 0.04, 0.04, 0.04 };
-		l.delay = 0.045;
-		l.delaySigma = 0.015;
-		l.scale = 0.995;
-		l.scaleSigma = 0.012;
-		l.clockRate = 0;
-		l.clockRateSigma = 30 * ppm;
-		return l;
-	}
 
 	void Solver::Core::clearSights()
 	{
@@ -1406,7 +1392,7 @@ namespace camera
 		}
 		std::sort(links.begin(), links.end(), [&](const Link& a, const Link& b)
 		{
-			const bool first = marks[a.mark].size >= leastGlow, second = marks[b.mark].size >= leastGlow;
+			const bool first = marks[a.mark].size >= profile.glowArea, second = marks[b.mark].size >= profile.glowArea;
 			return first != second ? first : a.angle < b.angle;
 		});
 		std::vector<char> used(trails.size()), taken(marks.size());
@@ -1417,7 +1403,7 @@ namespace camera
 			used[l.trail] = taken[l.mark] = 1;
 			Trail& t = trails[l.trail];
 			t.missed = 0;
-			if (marks[l.mark].size >= leastGlow)
+			if (marks[l.mark].size >= profile.glowArea)
 				t.direction = marks[l.mark].sight.direction;
 			t.marks.push_back(marks[l.mark]);
 		}
@@ -1442,7 +1428,7 @@ namespace camera
 				t.marks.pop_front();
 		std::erase_if(trails, [](const Trail& t) { return t.marks.empty() || (t.missed > 5 && t.marks.size() < static_cast<size_t>(leastMarks)); });
 		for (size_t j = 0; j < marks.size() && trails.size() < static_cast<size_t>(mostTrails); j++)
-			if (!taken[j] && marks[j].size >= leastGlow)
+			if (!taken[j] && marks[j].size >= profile.glowArea)
 			{
 				Trail t;
 				t.slot = frame.slot;
@@ -1498,7 +1484,7 @@ namespace camera
 			for (const Spot& spot : frame.spots)
 			{
 				Vector ray;
-				if (spot.area < 25 || !rayAt(lens, spot.x, spot.y, ray))
+				if (spot.area < profile.clearGlowArea || !rayAt(lens, spot.x, spot.y, ray))
 					continue;
 				const double along = dot(s.rotation * (turned * ray), u);
 				near += along > least;
@@ -1530,7 +1516,7 @@ namespace camera
 			sizes.push_back(m.size);
 		std::sort(sizes.begin(), sizes.end());
 		const float most = sizes[sizes.size() * 9 / 10];
-		if (most < leastGlow)
+		if (most < profile.glowArea)
 			return false;
 		t.large.clear();
 		int large = 0;
@@ -2309,6 +2295,8 @@ namespace camera
 		p.delaySigma = constants.delaySigma;
 		p.logScale = std::log(constants.scale);
 		p.scaleSigma = constants.scaleSigma;
+		p.spotNoise = profile.spotNoise;
+		p.lensNoise = profile.lensNoise;
 		p.tiltX = tiltX;
 		p.tiltZ = tiltZ;
 		p.tiltSigma = tiltSigma;
@@ -2492,7 +2480,7 @@ namespace camera
 					continue;
 				s.direction = s.rotation * (turned * s.ray);
 				s.origin = p + s.rotation * (s.lens - (aligned ? current.head : constants.head));
-				s.evidence = spot.area > 22 ? -2.5 : 0.5;
+				s.evidence = spot.area > profile.sweepArea ? -2.5 : 0.5;
 				s.cell = frame.slot * 49 + std::clamp(static_cast<int>(spot.y * 7 / lens.height), 0, 6) * 7 + std::clamp(static_cast<int>(spot.x * 7 / lens.width), 0, 6);
 				shot.sights.push_back(s);
 			}
@@ -4066,9 +4054,9 @@ namespace camera
 				slot = i;
 		if (slot < 0 || value.count > maxSpots || (value.count && !value.spots) || value.exposureNs == 0 || value.startNs <= 0 || value.startNs > latestStart)
 			return;
-		if (value.exposureNs >= shortExposureNs)
+		if (value.exposureNs >= c.profile.shortNs)
 		{
-			if ((c.aligned && c.now > c.glowUntil) || c.rotors.size() < 2 || !c.referenceReady || value.exposureNs > 15000000)
+			if ((c.aligned && c.now > c.glowUntil) || c.rotors.size() < 2 || !c.referenceReady || value.exposureNs > c.profile.longNs)
 				return;
 			WaitingFrame g;
 			g.slot = slot;
@@ -4109,6 +4097,13 @@ namespace camera
 			c.waiting.pop_front();
 	}
 
+	void Solver::useProfile(const HeadsetProfile& value)
+	{
+		core->profile = value;
+		core->constants = withFloor(HeadsetProfile{}.start);
+		useLearned(value.start);
+	}
+
 	void Solver::useLearned(const Learned& value)
 	{
 		const Learned& l = value;
@@ -4118,7 +4113,7 @@ namespace camera
 				return;
 		if (!sound(l.delay, 0.5) || !sound(l.delaySigma, 0.5) || !sound(l.scale - 1, 0.2) || !sound(l.scaleSigma, 0.2) || !sound(l.clockRate, 1e-3) || !sound(l.clockRateSigma, 1e-3))
 			return;
-		core->setForecast(l.forecast >= 0 && l.forecast <= mostForecast ? l.forecast : usualForecast);
+		core->setForecast(l.forecast >= 0 && l.forecast <= mostForecast ? l.forecast : std::clamp(core->profile.start.forecast, 0.0, mostForecast));
 		core->constants = withFloor(l);
 		core->improved = false;
 	}

@@ -6,6 +6,7 @@
 #include "CameraAlignment.h"
 #include "CameraLink.h"
 #include "CameraRecord.h"
+#include "HeadsetProfile.h"
 #include "Protocol.h"
 #include "StationMemory.h"
 #include "StationSight.h"
@@ -50,6 +51,7 @@ namespace camera
 		{
 			enum Kind : uint8_t { Connected, LensGrid, SpotFrame, Lost } kind = SpotFrame;
 			Key headset{};
+			uint16_t type = 0;
 			std::unique_ptr<LensData> lens;
 			Frame frame;
 			std::vector<Spot> spots;
@@ -96,6 +98,7 @@ namespace camera
 
 		std::unique_ptr<Solver> solver;
 		Key current{};
+		const HeadsetProfile* profile = nullptr;
 		bool headsetKnown = false;
 		std::vector<std::unique_ptr<LensData>> lenses;
 		size_t lensesExpected = 0;

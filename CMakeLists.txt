@@ -96,6 +96,8 @@ if (WIN32)
     target_compile_options(SpaceSync PRIVATE "/utf-8")
 endif()
 
+file(GLOB HEADSET_PROFILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/driver/profiles/*.cpp")
+
 add_library(driver_spacesync SHARED
     "src/driver/Main.cpp"
     "src/driver/ServerTrackedDeviceProvider.cpp"
@@ -107,6 +109,8 @@ add_library(driver_spacesync SHARED
     "src/driver/CameraLink.cpp"
     "src/driver/CameraSolver.cpp"
     "src/driver/CameraSource.cpp"
+    "src/driver/HeadsetProfile.cpp"
+    ${HEADSET_PROFILES}
 )
 
 target_compile_features(driver_spacesync PRIVATE cxx_std_20)
