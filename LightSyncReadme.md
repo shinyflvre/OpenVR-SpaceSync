@@ -123,9 +123,20 @@ A headset that only gives long frames does not work yet.
 
 ## If it does not align
 
-1. Is your profile in `spacesync_driver.log`? If it says `Generic`, the driver has no profile for the ID in that line. Either the module sends the wrong ID or your profile is not in the build.
+The log on the PC is `steamapps\common\SteamVR\spacesync_driver.log` in your Steam folder. Search for `Light Sync:`. It only writes something when Light Sync Driven is on. The log of the headset is in the Android app under Save log.
 
-2. Look for base stations and sightings in the same log, like `checking (0 of 4 base stations confirmed, 0 sightings`. If you see a base station in the camera image but never any spots in the short frames, check the thresholds in `reader.h`.
+1. Is your profile in the log? If it says `Generic`, the driver has no profile for the ID in that line. Either the module sends the wrong ID or your profile is not in the build.
+
+2. As long as nothing is aligned, the log shows every 10 seconds what your cameras send:
+
+   ```
+   Light Sync: frames in 10 s, camera 1: 271 short (144 us, 165 with spots), 271 long (4414 us) | camera 2 ...
+   ```
+
+   * `0 short`: your headset only sends long frames, or `shortNs` is too low.
+   * `0 with spots`: the base stations are not found in the short frames. Check the thresholds in `reader.h`.
+   * `without lens data`: there was no `ssl_camera` for this camera, so its frames are ignored.
+   * `connected, but no frames arrive`: the reason is in the same line.
 
 3. There are spots but it never says Aligned? Check the clock first, then the axes of `q`, then the lens grid.
 

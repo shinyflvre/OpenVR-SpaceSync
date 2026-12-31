@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -58,6 +59,12 @@ namespace camera
 			Clock clock;
 		};
 
+		struct FrameCount
+		{
+			int brief = 0, spotted = 0, full = 0;
+			uint32_t briefNs = 0, fullNs = 0;
+		};
+
 		void onConnected(const Key& headset, bool newlyPaired, const ssl_hello& hello) override;
 		void onLens(const ssl_camera& lens) override;
 		void onSpots(const ssl_spots& frame, const ssl_spot* spots, const ClockFit& clock) override;
@@ -71,6 +78,7 @@ namespace camera
 		void feedHead();
 		void giveLenses();
 		void report(double now);
+		void reportFrames(const Status& s);
 		void loadLearned();
 		void saveLearned();
 		void saveSight();
@@ -112,6 +120,9 @@ namespace camera
 		double lastHead = -1e300;
 		double nextReport = 0.0;
 		double nextSave = 0.0;
+		double nextFrames = 0.0;
+		std::map<int, FrameCount> frameCounts;
+		bool noFrames = false;
 		Record record;
 		const std::vector<std::filesystem::path> history;
 		StationMemory memory;

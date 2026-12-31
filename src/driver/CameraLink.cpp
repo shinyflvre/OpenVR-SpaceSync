@@ -639,6 +639,7 @@ namespace camera
 				shared.firmware = Printable(h.firmware, sizeof h.firmware);
 				shared.app = Printable(h.build, sizeof h.build);
 				shared.cameras = h.cameras;
+				shared.clockSigma = 0.0;
 			}
 			log("Headset %s connected", Printable(h.model, sizeof h.model));
 			listener.onConnected(k, added, h);

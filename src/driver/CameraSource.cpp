@@ -35,6 +35,7 @@ namespace camera
 		constexpr size_t MaxQueue = 2048;
 		constexpr size_t MaxPaired = 16;
 		constexpr double SaveSeconds = 60.0;
+		constexpr double FrameSeconds = 10.0;
 		constexpr double LeadSigma = 0.004;
 		constexpr uint32_t PairMagic = 0x31505353u;
 
@@ -99,6 +100,21 @@ namespace camera
 			case State::Checking: return "checking";
 			case State::Aligned: return "aligned";
 			case State::Holding: return "holding the last alignment";
+			}
+			return "";
+		}
+
+		const char* HintName(Hint h)
+		{
+			switch (h)
+			{
+			case Hint::None: return "no problem found";
+			case Hint::LookAround: return "look around";
+			case Hint::OneStation: return "only one base station seen";
+			case Hint::BrightLight: return "too many other lights";
+			case Hint::NoDevices: return "no tracker or controller is on";
+			case Hint::StationsDisagree: return "the base stations do not fit together";
+			case Hint::NoPose: return "no headset position";
 			}
 			return "";
 		}
@@ -450,6 +466,9 @@ namespace camera
 				LOG("Light Sync: headset type %u, profile \"%s\"", static_cast<unsigned>(m.type), profile->name);
 				loadLearned();
 			}
+			nextFrames = Now() + FrameSeconds;
+			frameCounts.clear();
+			noFrames = false;
 			lenses.clear();
 			lenses.reserve(m.frame.count);
 			lensesExpected = m.frame.count;
@@ -467,6 +486,14 @@ namespace camera
 		}
 
 		case Message::SpotFrame:
+			if (profile)
+			{
+				FrameCount& c = frameCounts[m.frame.camera];
+				const bool brief = m.frame.exposureNs < profile->shortNs;
+				(brief ? c.brief : c.full)++;
+				(brief ? c.briefNs : c.fullNs) = m.frame.exposureNs;
+				c.spotted += brief && m.frame.count;
+			}
 			solver->clock(m.clock);
 			m.frame.spots = m.spots.data();
 			record.frame(m.frame, m.clock, Now());
@@ -656,6 +683,31 @@ namespace camera
 		solver->stations(list.data(), static_cast<int>((std::min)(list.size(), static_cast<size_t>(maxStations))));
 	}
 
+	void Source::reportFrames(const Status& s)
+	{
+		if (frameCounts.empty())
+		{
+			const LinkStatus l = link.status();
+			if (l.phase == LinkPhase::Connected && !noFrames)
+				LOG("Light Sync: connected, but no frames arrive (%s, camera state %d)", l.clockSigma > 0.0 && l.clockSigma < 1.0 ? "clock is fine" : "the headset does not answer the pings", l.cameraState);
+			noFrames = l.phase == LinkPhase::Connected;
+			return;
+		}
+		noFrames = false;
+		if (s.state == State::Aligned)
+			return;
+		std::string text;
+		for (const auto& [id, c] : frameCounts)
+		{
+			const bool lens = std::any_of(lenses.begin(), lenses.end(), [&](const auto& l) { return l->lens.camera == id; });
+			char part[160];
+			snprintf(part, sizeof part, "%scamera %d%s: %d short (%.0f us, %d with spots), %d long (%.0f us)", text.empty() ? "" : " | ", id, lens ? "" : " without lens data",
+				c.brief, c.briefNs * 1e-3, c.spotted, c.full, c.fullNs * 1e-3);
+			text += part;
+		}
+		LOG("Light Sync: frames in %.0f s, %s, %s", FrameSeconds, text.c_str(), HintName(s.hint));
+	}
+
 	void Source::report(double now)
 	{
 		Status s = solver->status();
@@ -679,6 +731,12 @@ namespace camera
 			LOG("Light Sync: %s (%d of %d base stations confirmed, %d sightings, expected error at the hands %.1f cm)",
 				StateName(s.state), s.stationsConfirmed, s.stationsKnown, s.sightings, s.sigmaHand * 100.0);
 			loggedState = s.state;
+		}
+		if (now >= nextFrames)
+		{
+			nextFrames = now + FrameSeconds;
+			reportFrames(s);
+			frameCounts.clear();
 		}
 		Learned l;
 		if (s.state == State::Aligned && solver->learned(l) && l.delaySigma > 0.0 && l.delaySigma < LeadSigma)
