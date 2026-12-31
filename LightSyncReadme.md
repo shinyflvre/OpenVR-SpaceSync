@@ -30,9 +30,11 @@ If the driver does not know a headset, it uses the generic profile. That one is 
 
 3. Change the numbers you know. Leave the rest as it is.
 
-4. Run `build.bat nopack`. New files in that folder are picked up on their own, there is no list to edit.
+4. Run `build.bat`. New files in that folder are picked up on their own, there is no list to edit. `build.bat nopack` is a faster check if it compiles, but it makes no installer.
 
-5. Connect the headset and look into `spacesync_driver.log` in your SteamVR folder. It has to say:
+5. Close SteamVR, install `dev-resources/SpaceSync_Installer.exe` and start SteamVR again. Otherwise the old driver is still running.
+
+6. Connect the headset and look into `spacesync_driver.log` in your SteamVR folder. It has to say:
 
    ```
    Light Sync: headset type 3, profile "Steam Frame"
@@ -42,7 +44,7 @@ One file per headset, so we don't get merge conflicts.
 
 ## What the numbers mean
 
-Everything is in meters, seconds and radians. Write angles as `1.5 * degrees`.
+Everything is in meters, seconds and radians, only `shortNs` and `longNs` are in nanoseconds. Write angles as `1.5 * degrees`.
 
 | Value | Meaning |
 | --- | --- |
@@ -54,12 +56,12 @@ Everything is in meters, seconds and radians. Write angles as `1.5 * degrees`.
 | `forecast` | How far the streaming app predicts the headset pose. About 60 ms with Virtual Desktop, at most 100 ms. |
 | `shortNs` | Frames with a shorter exposure than this are short frames. |
 | `longNs` | Frames with a longer exposure than this are ignored. |
-| `sweepArea` | A base station is not bigger than this in a short frame, in pixels. |
+| `sweepArea` | How big a base station usually gets in a short frame, in pixels. Bigger spots still count, but much less. |
 | `glowArea`, `clearGlowArea` | A base station is at least this big in a long frame, in pixels. The second one is stricter and is used right after Light Sync found the alignment. |
 | `spotNoise` | How exact the middle of a spot is. |
 | `lensNoise` | How exact the lens calibration is. |
 
-The sigma values are only for the start. If you are not sure, make them bigger. Too small is worse than too big, because then Light Sync trusts a wrong number.
+The sigma values say how much Light Sync trusts your numbers. If you are not sure, make them bigger. Too small is worse than too big, because then Light Sync trusts a wrong number.
 
 ### Get good start values
 
@@ -73,7 +75,7 @@ You don't have to measure all of this by hand. Light Sync learns most of it whil
 
    `turn x y z`, `turnSigma x y z`, `head x y z`, `headSigma x y z`, `delay`, `delaySigma`, `scale`, `scaleSigma`, `clockRate`, `clockRateSigma`
 
-   The last line is `forecast`.
+   If the first line says `SpaceSyncCameras 4`, the last line is `forecast`. Older files don't have it.
 
 4. Put them into your profile. Keep the sigma values from the Galaxy XR, other headsets of the same type are a bit different.
 
@@ -99,6 +101,8 @@ Take `App Module/GalaxyXR` as the example. Its [README](App%20Module/GalaxyXR/RE
 
 * **Order.** First `ssl_hello`, then one `ssl_camera` per camera, then `ssl_spots` for every frame. Up to 8 cameras.
 
+* **Answer every ping.** The PC sends `SSL_PING` all the time. Send `SSL_PONG` back with the same `token`, `got_ns` (when the ping arrived) and `sent_ns` (when you answer). The PC compares the clocks with it and drops all spots until that is done. `spacesyncd.c` already does this.
+
 * **Empty frames too.** Send a frame even if it has no spots. "Nothing there" is also information.
 
 * **Spots** are in pixels of the full image. `0, 0` is the center of the top left pixel. At most 64 per frame.
@@ -111,7 +115,7 @@ Take `App Module/GalaxyXR` as the example. Its [README](App%20Module/GalaxyXR/RE
 
 ### Exposure
 
-The base station lasers sweep over the camera very fast. Only short frames show the exact moment, so your headset has to give you frames below 1 ms (`shortNs`). The Galaxy XR gives us short and long frames in turns.
+The base station lasers sweep over the camera very fast. Only short frames show the exact moment, so your headset has to give you frames below `shortNs`. That is 1 ms by default, you can change it in your profile. The Galaxy XR gives us short and long frames in turns.
 
 The exposure may change all the time. The PC reads it from every single frame and uses the middle of it. It only has to be the real number and not a fixed one.
 
@@ -119,7 +123,7 @@ A headset that only gives long frames does not work yet.
 
 ## If it does not align
 
-1. Is your profile in `spacesync_driver.log`? If it says `Generic`, the ID is wrong.
+1. Is your profile in `spacesync_driver.log`? If it says `Generic`, the driver has no profile for the ID in that line. Either the module sends the wrong ID or your profile is not in the build.
 
 2. Look for base stations and sightings in the same log, like `checking (0 of 4 base stations confirmed, 0 sightings`. If you see a base station in the camera image but never any spots in the short frames, check the thresholds in `reader.h`.
 
