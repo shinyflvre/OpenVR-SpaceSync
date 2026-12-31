@@ -59,12 +59,13 @@ namespace camera
 		constexpr int maxBreaks = 6;
 		constexpr double trailWindow = 2.5, trailReach = 2.2 * degree, returnPause = 0.1, rotorsLast = 900.0;
 		constexpr double leastVoice = 3.5, sureVoice = 5.0, levelSigma = 0.09, levelMost = 10.0;
-		constexpr double returnScore = 18.0, clearScore = 30.0, returnMargin = 8.0, leastProof = 6.0, returnSigma = 0.25, sureSigma = 0.22, sureScore = 34.0;
+		constexpr double returnScore = 18.0, clearScore = 40.0, takeScore = 30.0, returnMargin = 8.0, leastProof = 6.0, returnSigma = 0.25, sureSigma = 0.22, sureScore = 34.0;
 		constexpr int leastMarks = 12, mostTrails = 256, voiceBins = 90, yawBins = 120, mostGlows = 300;
 		constexpr float leastGlow = 12.0f;
 		constexpr double firmTime = 30.0, firmScale = 0.003, firmTilt = 0.1 * degree, firmShare = 0.3, unsteadyTime = 1.0;
 		constexpr int leastSteady = 3, enoughSteady = 30;
-		constexpr double roomReach = 4.05, roomStep = 0.15;
+		constexpr double roomReach = 4.05, roomStep = 0.15, handReach = 1.3, footReach = 2.2;
+		constexpr double usualForecast = 0.06, mostForecast = 0.1, forecastStep = 0.02, leastForecastStep = 0.005, forecastGain = 6.0, forecastSigma = 2e-4;
 
 		const Vector handLever = { 0.4, -0.35, 0.3 };
 		const Vector footLever = { 0.12, -1.6, 0.0 };
@@ -896,6 +897,13 @@ namespace camera
 			double time;
 			Quaternion rotation;
 			Vector position;
+			Quaternion sentRotation;
+			Vector sentPosition;
+		};
+
+		struct Bend
+		{
+			double speed = 0, both = 0, turn = 0, speedMiss = 0, turnMiss = 0, miss = 0, count = 0;
 		};
 
 		struct Undo
@@ -1047,6 +1055,8 @@ namespace camera
 		std::array<bool, maxCameras> started{};
 		std::vector<Place> places;
 		std::deque<HeadPose> heads;
+		double forecast = usualForecast, forecastSeen = -1e300;
+		Bend bend;
 		std::deque<WaitingFrame> waiting;
 		std::deque<Sight> sights;
 		std::vector<Device> devices;
@@ -1150,6 +1160,9 @@ namespace camera
 		Prior prior() const;
 		double clockNoise() const { return clockReady ? clock.sigma : 0; }
 		bool poseAt(double time, Quaternion& rotation, Vector& position) const;
+		void undoForecast(HeadPose& h, const HeadPose* last) const;
+		void setForecast(double value);
+		void learnForecast();
 		bool rayAt(const LensTable& lens, double x, double y, Vector& ray) const;
 		void drain();
 		void takeShot(const WaitingFrame& frame);
@@ -1171,7 +1184,7 @@ namespace camera
 		void chooseCandidates();
 		void evaluate(Candidate& c);
 		bool far(const Estimate& a, const Estimate& b, double part = 1) const;
-		bool nearDevices(const Estimate& e) const;
+		bool nearDevices(const Estimate& e, double reach = handReach) const;
 		void decide();
 		bool stationFits(Candidate& c, int k, double& evidence);
 		bool trusted(const Candidate& c) const;
@@ -1237,6 +1250,7 @@ namespace camera
 		l.scaleSigma = sigma(2);
 		l.clockRate = rate * ppm;
 		l.clockRateSigma = rateWindow * ppm / 2;
+		l.forecast = forecast;
 		settled = l;
 		settledTiltX = current.tiltX;
 		settledTiltZ = current.tiltZ;
@@ -1336,7 +1350,7 @@ namespace camera
 		while (!glowing.empty())
 		{
 			WaitingFrame& f = glowing.front();
-			f.time = clock.pcSeconds + static_cast<double>(f.middleNs - clock.headsetNs) * 1e-9 * (1 + clock.drift) - constants.delay;
+			f.time = clock.pcSeconds + static_cast<double>(f.middleNs - clock.headsetNs) * 1e-9 * (1 + clock.drift) - constants.delay + forecast;
 			if (f.time > now - 10 && f.time < now + 1 && f.time + 0.02 > heads.back().time)
 				return;
 			if (!aligned)
@@ -1993,7 +2007,8 @@ namespace camera
 			return;
 		}
 		const bool proven = proof >= leastProof || (proof >= 1.5 && best.score >= clearScore);
-		if (proven && same && firm && best.score >= returnScore - 6 && ahead >= returnMargin - 3 && (best.hand < sureSigma || best.score >= sureScore))
+		const bool within = nearDevices(best.estimate, footReach) || (best.score >= sureScore && ahead >= 2 * returnMargin);
+		if (proven && same && firm && within && best.score >= takeScore && ahead >= returnMargin && (best.hand < sureSigma || best.score >= sureScore))
 			takeReturn(best.estimate, best.hand);
 	}
 
@@ -2124,6 +2139,8 @@ namespace camera
 		{
 			h.rotation = quaternionOf(r * matrixOf(h.rotation));
 			h.position = r * h.position + jump.translation;
+			h.sentRotation = quaternionOf(r * matrixOf(h.sentRotation));
+			h.sentPosition = r * h.sentPosition + jump.translation;
 		}
 		auto moveSight = [&](Sight& s)
 		{
@@ -2325,6 +2342,88 @@ namespace camera
 		return true;
 	}
 
+	void Solver::Core::undoForecast(HeadPose& h, const HeadPose* last) const
+	{
+		h.rotation = h.sentRotation;
+		h.position = h.sentPosition;
+		if (!last || forecast < 0.001)
+			return;
+		const double since = h.time - last->time;
+		if (!(since > 0 && since <= 0.1))
+			return;
+		const double keep = std::exp(-since / forecast), ahead = forecast / since;
+		auto steady = [&](double sent, double before, double was)
+		{
+			const double step = (sent - before) * ahead;
+			return sent - step + (was - before + step) * keep;
+		};
+		const Quaternion& a = last->sentRotation;
+		const Quaternion& b = h.sentRotation;
+		const Quaternion& c = last->rotation;
+		auto sign = [&](const Quaternion& q) { return q.w * b.w + q.x * b.x + q.y * b.y + q.z * b.z < 0 ? -1.0 : 1.0; };
+		const double sa = sign(a), sc = sign(c);
+		Quaternion q = { steady(b.w, sa * a.w, sc * c.w), steady(b.x, sa * a.x, sc * c.x), steady(b.y, sa * a.y, sc * c.y), steady(b.z, sa * a.z, sc * c.z) };
+		if (!normalise(q))
+			return;
+		h.rotation = q;
+		h.position = { steady(h.sentPosition.x, last->sentPosition.x, last->position.x), steady(h.sentPosition.y, last->sentPosition.y, last->position.y), steady(h.sentPosition.z, last->sentPosition.z, last->position.z) };
+	}
+
+	void Solver::Core::setForecast(double value)
+	{
+		forecast = value;
+		bend = {};
+		for (size_t i = 0; i < heads.size(); i++)
+			undoForecast(heads[i], i ? &heads[i - 1] : nullptr);
+	}
+
+	void Solver::Core::learnForecast()
+	{
+		for (double* v : { &bend.speed, &bend.both, &bend.turn, &bend.speedMiss, &bend.turnMiss, &bend.miss, &bend.count })
+			*v *= 0.97;
+		const double reach = 0.034;
+		for (size_t i = 0; i < batch.size(); i++)
+		{
+			const Sight& s = batch[i];
+			Quaternion q, before, after;
+			Vector p, from, to, origin, direction;
+			if (s.time <= forecastSeen || owner[i] < 0 || !inside[i] || !places[owner[i]].used() || !poseAt(s.time, q, p) || !poseAt(s.time - reach, before, from) || !poseAt(s.time + reach, after, to))
+				continue;
+			const Matrix middle = matrixOf(q);
+			const Vector turning = (turnOf(matrixOf(after) * transposed(middle)) - turnOf(middle * transposed(matrixOf(before)))) * (1 / (reach * reach));
+			const Vector pushing = (to + from - p * 2.0) * (1 / (reach * reach));
+			current.ray(s, origin, direction);
+			const size_t k = static_cast<size_t>(owner[i]);
+			Vector u = current.inHeadset(places[k].position + (k < current.shift.size() ? current.shift[k] : Vector{}), s.time) - origin;
+			const double d = length(u);
+			if (d < 0.4 || d > 8)
+				continue;
+			u = u * (1 / d);
+			auto side = [&](const Vector& v) { return v - u * dot(v, u); };
+			const Vector off = side(direction), speed = side(cross(s.turnRate, direction) + s.velocity * (1 / d)), turn = side(cross(turning, direction) + pushing * (1 / d));
+			const double weight = 1 / (0.09 * degree * degree + dot(off, off));
+			bend.speed += weight * dot(speed, speed);
+			bend.both += weight * dot(speed, turn);
+			bend.turn += weight * dot(turn, turn);
+			bend.speedMiss -= weight * dot(speed, off);
+			bend.turnMiss -= weight * dot(turn, off);
+			bend.miss += weight * dot(off, off);
+			bend.count++;
+		}
+		forecastSeen = refreshEnd;
+		const double determinant = bend.speed * bend.turn - bend.both * bend.both;
+		if (bend.count < 100 || !(determinant > 1e-9 * bend.speed * bend.turn))
+			return;
+		const double change = (bend.speed * bend.turnMiss - bend.both * bend.speedMiss) / determinant;
+		const double sigma = 2 * std::sqrt(0.5 * bend.miss / bend.count * bend.speed / determinant);
+		if (sigma > forecastSigma || std::fabs(change) < 3 * sigma)
+			return;
+		const double wanted = std::sqrt(std::clamp(forecast * forecast + forecastGain * change, 0.0, mostForecast * mostForecast));
+		if (std::fabs(wanted - forecast) < leastForecastStep)
+			return;
+		setForecast(std::clamp(wanted, forecast - forecastStep, forecast + forecastStep));
+	}
+
 	bool Solver::Core::rayAt(const LensTable& lens, double x, double y, Vector& ray) const
 	{
 		if (!(x >= 0 && y >= 0 && x <= lens.width - 1 && y <= lens.height - 1))
@@ -2350,7 +2449,7 @@ namespace camera
 		for (size_t i = 0; i < waiting.size() && taken < framesPerStep;)
 		{
 			WaitingFrame& f = waiting[i];
-			f.time = clock.pcSeconds + static_cast<double>(f.middleNs - clock.headsetNs) * 1e-9 * (1 + clock.drift) - (aligned ? current.delay : constants.delay);
+			f.time = clock.pcSeconds + static_cast<double>(f.middleNs - clock.headsetNs) * 1e-9 * (1 + clock.drift) - (aligned ? current.delay : constants.delay) + forecast;
 			bool lateFrame = !(f.time > now - 10 && f.time < now + 1);
 			if (!lateFrame && f.time + 0.02 > heads.back().time)
 			{
@@ -2938,7 +3037,7 @@ namespace camera
 		return std::fabs(wrap(a.at(now).yaw - b.at(now).yaw)) > 4 * degree * part || length(a.inLighthouse(head, now) - b.inLighthouse(head, now)) > 0.3 * part;
 	}
 
-	bool Solver::Core::nearDevices(const Estimate& e) const
+	bool Solver::Core::nearDevices(const Estimate& e, double reach) const
 	{
 		bool any = false;
 		for (const Device& d : devices)
@@ -2951,7 +3050,7 @@ namespace camera
 				if (!poseAt(s.first, q, p))
 					continue;
 				looked++;
-				close += length(e.inHeadset(s.second, s.first) - p) < 1.3;
+				close += length(e.inHeadset(s.second, s.first) - p) < reach;
 			}
 			if (looked <= 5)
 				continue;
@@ -3078,7 +3177,7 @@ namespace camera
 				places[k].proven = places[k].proven || (places[k].ticks() && best.rhythm.station[k] > 0);
 		const double scale = std::exp(best.estimate.logScale);
 		bool pass = !best.current && best.score > lockScore && margin > lockMargin && best.seen >= 2 && best.rhythm.score > lockRhythm;
-		pass = pass && scale > leastScale && scale < mostScale && (best.hand < lockSigma || ((!aligned || returned) && best.hand < earlySigma && std::min(margin, lead) > earlyMargin));
+		pass = pass && scale > leastScale && scale < mostScale && (best.hand < lockSigma || (!aligned && best.hand < earlySigma && std::min(margin, lead) > earlyMargin));
 		if (watching && pass)
 		{
 			double held = 0;
@@ -3520,6 +3619,7 @@ namespace camera
 			misfitting += !p.used() && (verdict.misfit[k] || p.dropped);
 			fitting += p.used() && p.explained >= 2;
 		}
+		learnForecast();
 		const double scale = std::exp(current.logScale);
 		if ((misfitting > 0 && misfitting >= std::max(1, fitting) && verdict.misfitting > 0) || scale < leastScale - 0.02 || scale > mostScale + 0.02)
 			doubts++;
@@ -3872,8 +3972,8 @@ namespace camera
 	void Solver::head(const HeadSample& sample)
 	{
 		Core& c = *core;
-		HeadPose h{ sample.time, sample.rotation, sample.position };
-		if (!std::isfinite(h.time) || !normalise(h.rotation) || !plausible(h.position))
+		HeadPose h{ sample.time, sample.rotation, sample.position, sample.rotation, sample.position };
+		if (!std::isfinite(h.time) || !normalise(h.sentRotation) || !plausible(h.position))
 			return;
 		if (c.nowReady && !(std::fabs(h.time - c.now) < 5))
 			return;
@@ -3898,6 +3998,7 @@ namespace camera
 		}
 		if (c.heads.empty())
 			c.wornSince = h.time;
+		c.undoForecast(h, c.heads.empty() ? nullptr : &c.heads.back());
 		c.heads.push_back(h);
 		if (c.heads.size() > static_cast<size_t>(maxHeads))
 			c.heads.pop_front();
@@ -4017,6 +4118,7 @@ namespace camera
 				return;
 		if (!sound(l.delay, 0.5) || !sound(l.delaySigma, 0.5) || !sound(l.scale - 1, 0.2) || !sound(l.scaleSigma, 0.2) || !sound(l.clockRate, 1e-3) || !sound(l.clockRateSigma, 1e-3))
 			return;
+		core->setForecast(l.forecast >= 0 && l.forecast <= mostForecast ? l.forecast : usualForecast);
 		core->constants = withFloor(l);
 		core->improved = false;
 	}

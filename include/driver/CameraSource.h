@@ -122,6 +122,7 @@ namespace camera
 		uint64_t heldFrame = 0;
 		StationLayout given;
 		State loggedState = State::Searching;
+		double loggedForecast = -1.0;
 
 		std::mutex pairMutex;
 		Key secret{};

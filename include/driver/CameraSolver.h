@@ -96,6 +96,7 @@ namespace camera
 		double delay = 0, delaySigma = 0;
 		double scale = 1, scaleSigma = 0;
 		double clockRate = 0, clockRateSigma = 0;
+		double forecast = 0.06;
 	};
 
 	struct Alignment

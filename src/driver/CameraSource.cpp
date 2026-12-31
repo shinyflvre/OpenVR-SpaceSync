@@ -485,13 +485,15 @@ namespace camera
 		Alignment a;
 		uint64_t frame = 0;
 		text >> name >> version;
-		if (name == "SpaceSyncCameras" && (version == 2 || version == 3))
+		if (name == "SpaceSyncCameras" && version >= 2 && version <= 4)
 		{
 			EachNumber(l, [&](double& v) { text >> v; });
 			auto& r = a.headsetFromLighthouse;
 			text >> r.rotation.w >> r.rotation.x >> r.rotation.y >> r.rotation.z >> r.translation.x >> r.translation.y >> r.translation.z >> a.scale;
-			if (version == 3)
+			if (version >= 3)
 				text >> frame;
+			if (version >= 4)
+				text >> l.forecast;
 			if (text)
 			{
 				solver->useLearned(l);
@@ -510,11 +512,11 @@ namespace camera
 		if (!unsaved || !headsetKnown || !lastValid || !solver->learned(l))
 			return;
 		std::ostringstream text;
-		text << "SpaceSyncCameras 3\n" << std::setprecision(17);
+		text << "SpaceSyncCameras 4\n" << std::setprecision(17);
 		EachNumber(l, [&](double& v) { text << v << ' '; });
 		const auto& r = last.headsetFromLighthouse;
 		text << '\n' << r.rotation.w << ' ' << r.rotation.x << ' ' << r.rotation.y << ' ' << r.rotation.z << ' '
-			<< r.translation.x << ' ' << r.translation.y << ' ' << r.translation.z << ' ' << last.scale << '\n' << heldFrame << '\n';
+			<< r.translation.x << ' ' << r.translation.y << ' ' << r.translation.z << ' ' << last.scale << '\n' << heldFrame << '\n' << l.forecast << '\n';
 		if (WriteWhole(folder / (KeyName(current) + ".txt"), text.str()))
 			unsaved = false;
 	}
@@ -689,6 +691,11 @@ namespace camera
 			nextSave = now + SaveSeconds;
 			if (s.state == State::Aligned)
 			{
+				if (solver->learned(l) && std::fabs(l.forecast - loggedForecast) > 0.004)
+				{
+					LOG("Light Sync: headset poses are predicted by %.0f ms", l.forecast * 1000.0);
+					loggedForecast = l.forecast;
+				}
 				saveLearned();
 				saveSight();
 			}
