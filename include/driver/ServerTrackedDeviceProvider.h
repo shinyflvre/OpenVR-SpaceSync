@@ -9,6 +9,7 @@
 #include "KalmanFilter.h"
 #include "LatencyPredictor.h"
 #include "ReferencePoses.h"
+#include "CameraSource.h"
 #include "StayAligned.h"
 #include "UniverseProbe.h"
 #include "UniverseLock.h"
@@ -17,8 +18,10 @@
 
 #include <atomic>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 
 class ServerTrackedDeviceProvider : public vr::IServerTrackedDeviceProvider
 {
@@ -58,6 +61,8 @@ public:
 	void SetUniverseLock(const protocol::SetUniverseLock &cmd);
 	void GetStatus(protocol::DriverStatus &status);
 	void GetReferencePositions(protocol::ReferencePositions &out);
+	void SetLightSync(const protocol::SetLightSync &cmd);
+	void GetLightSyncStatus(protocol::LightSyncStatus &status);
 	bool HandleDevicePoseUpdated(uint32_t openVRID, vr::DriverPose_t &pose);
 	uint64_t BeginReferencePose(uint32_t openVRID, const vr::DriverPose_t &pose, void *host, reference::SendFn send);
 	void EndReferencePose(uint32_t openVRID, uint64_t token, const vr::DriverPose_t &pose);
@@ -116,6 +121,39 @@ private:
 		void reset() { lost = false; lossStart = 0.0; hold = 0.0; waived = false; }
 	} reacquire;
 
+	void FeedCameraStations();
+	void AdoptStations(const camera::StationLayout& layout);
+	void ShowCameraAlignment();
+	void CameraJump(const camera::WorldJump& jump);
+	void CameraPose(const camera::JumpWatch::Pose& pose);
+	void CameraStep(double hmdTime, const vr::HmdQuaternion_t& rotation, const vr::HmdVector3d_t& position);
+
+	camera::Exchange cameraExchange;
+	std::mutex cameraSourceMutex;
+	std::unique_ptr<camera::Source> cameraSource;
+	double cameraStationTime = 0.0;
+	double cameraDeviceTime[vr::k_unMaxTrackedDeviceCount] = {};
+	std::atomic<bool> otherAligner{ false };
+	std::atomic<bool> cameraMethod{ false };
+	std::atomic<bool> cameraCompare{ false };
+	std::atomic<bool> cameraPlacedShared{ false };
+	std::atomic<uint32_t> cameraGeneration{ 0 };
+	uint32_t cameraGenerationSeen = 0;
+	uint32_t cameraEpoch = 0;
+	uint32_t cameraLayout = 0;
+	universe::Frame cameraInto;
+	std::mutex stationNameMutex;
+	std::map<uint64_t, std::string> stationNames;
+	bool cameraPlaced = false;
+	double cameraTime = 0.0;
+	double cameraCompareTime = 0.0;
+	double cameraPlacementTime = 0.0;
+	double rawDeviceTime[vr::k_unMaxTrackedDeviceCount] = {};
+	double cameraSlamScale = 1.0;
+	camera::Placement cameraShown, cameraTarget;
+	camera::Glide cameraGlide;
+	camera::JumpWatch cameraWatch;
+
 	void RebaseDrift(const stay::Frame& J);
 	void StoreHipSample(const vr::DriverPose_t& pose);
 	void ApplyStayAligned(vr::DriverPose_t& pose);
@@ -123,6 +161,7 @@ private:
 
 	universe::Probe universeProbe;
 	universe::Lock universeLock;
+	universe::Lock stationLock;
 
 	stay::Aligner stayAligner;
 	std::atomic<bool> stayWanted{ false };
@@ -322,7 +361,7 @@ private:
 		return k * hmdTracker.calibrationScale;
 	}
 
-	double SlamToCorrectedScale() const { return SlamToCorrectedScaleBase() * (1.0 + refine.scale); }
+	double SlamToCorrectedScale() const { return SlamToCorrectedScaleBase() * (1.0 + refine.scale) * (cameraMethod.load(std::memory_order_relaxed) ? cameraSlamScale : 1.0); }
 
 	IPCServer server;
 

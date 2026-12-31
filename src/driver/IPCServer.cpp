@@ -49,6 +49,16 @@ void IPCServer::HandleRequest(const protocol::Request &request, protocol::Respon
 		response.type = protocol::ResponseReferencePositions;
 		break;
 
+	case protocol::RequestSetLightSync:
+		driver->SetLightSync(request.setLightSync);
+		response.type = protocol::ResponseSuccess;
+		break;
+
+	case protocol::RequestGetLightSyncStatus:
+		driver->GetLightSyncStatus(response.lightSyncStatus);
+		response.type = protocol::ResponseLightSyncStatus;
+		break;
+
 	default:
 		LOG("Invalid IPC request: %d", request.type);
 		break;
@@ -153,11 +163,11 @@ void IPCServer::RunThread(IPCServer *_this)
 		}
 	}
 
+	// wait a bit, the callbacks still have to close the pipes
 	for (auto &pipeInst : _this->pipes)
-	{
-		_this->ClosePipeInstance(pipeInst);
-	}
-	_this->pipes.clear();
+		CancelIoEx(pipeInst->pipe, nullptr);
+	for (int i = 0; i < 50 && !_this->pipes.empty(); i++)
+		SleepEx(10, TRUE);
 }
 
 BOOL IPCServer::CreateAndConnectInstance(LPOVERLAPPED overlap, HANDLE &pipe)
@@ -205,7 +215,10 @@ void IPCServer::CompletedReadCallback(DWORD err, DWORD bytesRead, LPOVERLAPPED o
 
 	if (err == 0 && bytesRead > 0)
 	{
-		pipeInst->server->HandleRequest(pipeInst->request, pipeInst->response);
+		if (bytesRead == sizeof protocol::Request || pipeInst->request.type == protocol::RequestHandshake)
+			pipeInst->server->HandleRequest(pipeInst->request, pipeInst->response);
+		else
+			pipeInst->response.type = protocol::ResponseInvalid;
 		success = WriteFileEx(
 			pipeInst->pipe,
 			&pipeInst->response,

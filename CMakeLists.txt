@@ -104,6 +104,9 @@ add_library(driver_spacesync SHARED
     "src/driver/Hooking.cpp"
     "src/driver/Logging.cpp"
     "src/driver/KalmanFilter.cpp"
+    "src/driver/CameraLink.cpp"
+    "src/driver/CameraSolver.cpp"
+    "src/driver/CameraSource.cpp"
 )
 
 target_compile_features(driver_spacesync PRIVATE cxx_std_20)
@@ -116,7 +119,13 @@ target_include_directories(driver_spacesync PRIVATE
 target_link_libraries(driver_spacesync PRIVATE
     OpenVR::Driver
     MinHook
+    Monocypher
 )
+
+if (MSVC)
+    target_link_options(driver_spacesync PRIVATE "/DELAYLOAD:ws2_32.dll" "/DELAYLOAD:iphlpapi.dll" "/DELAYLOAD:crypt32.dll" "/DELAYLOAD:bcrypt.dll")
+    target_link_libraries(driver_spacesync PRIVATE delayimp)
+endif()
 
 set_property(TARGET driver_spacesync PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 set_target_properties(driver_spacesync PROPERTIES PREFIX "")

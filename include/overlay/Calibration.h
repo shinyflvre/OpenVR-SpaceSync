@@ -9,6 +9,7 @@
 #include <string>
 #include <iostream>
 
+#include "LightSync.h"
 #include "Protocol.h"
 
 enum class CalibrationState
@@ -87,6 +88,8 @@ struct CalibrationContext
 	std::string pickedTrackerNoHead;
 	bool disableVoiceHelp = false;
 	int language = 0;
+
+	LightSync lightSync;
 
 	vr::VRNotificationId notificationId = 0;
 
@@ -209,6 +212,8 @@ extern CalibrationContext CalCtx;
 
 void InitCalibrator();
 bool DriverConnected();
+bool DriverHasOtherVersion();
+void ApplySoon();
 bool IsCalibrationCandidate(uint32_t id);
 void CalibrationTick(double time);
 void UpdateOpenHouseDetection(double time);

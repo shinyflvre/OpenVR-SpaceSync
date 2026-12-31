@@ -57,3 +57,7 @@ add_library(MinHook STATIC
 )
 
 target_include_directories(MinHook PUBLIC ${MinHook_ROOT}/include)
+
+add_library(Monocypher STATIC ${thirdparty_ROOT}/Monocypher/monocypher.c)
+
+target_include_directories(Monocypher PUBLIC ${thirdparty_ROOT}/Monocypher)

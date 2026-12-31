@@ -28,6 +28,11 @@ Starting point was OpenVR-SpaceOverride commit `6604e42`. Since then:
   wizard, descriptions under every setting, and cancel/result handling for the calibration.
 - Rebrand to SpaceSync: exe, driver, IPC pipe, registry key (old OpenVR-SpaceOverride profiles are
   still picked up), installer (removes an old OpenVR-SpaceOverride install), build.bat, icon, README.
+- New "Light Sync Driven" mode: the SpaceSync app on the headset sends the positions of the base
+  station lights seen by the tracking cameras, and the driver works out the alignment from them.
+  No head tracker needed. The encrypted link uses Monocypher by Loup Vaillant (BSD-2-Clause or
+  CC0). The sweep plane formulas come from QuestLHSync by CreoleVR (MIT). Both license texts are
+  in resources/LICENSES.
 
 Every source file I touched or added has a "Modified by" or "Added by" line under its SPDX header.
 The full history is in this repo's git log.

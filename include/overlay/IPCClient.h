@@ -14,6 +14,7 @@ public:
 	void Connect();
 	bool TryConnect();
 	bool IsConnected() const { return pipe && pipe != INVALID_HANDLE_VALUE; }
+	bool OtherVersion() const { return otherVersion; }
 	protocol::Response SendBlocking(const protocol::Request &request);
 
 	void Send(const protocol::Request &request);
@@ -24,4 +25,5 @@ private:
 	void Disconnect();
 
 	HANDLE pipe = INVALID_HANDLE_VALUE;
+	bool otherVersion = false;
 };

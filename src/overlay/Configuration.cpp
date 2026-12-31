@@ -428,10 +428,13 @@ static const char *RegistryKey = "Software\\SpaceSync";
 // Old OpenVR-SpaceOverride profiles are read as fallback so nobody has to recalibrate.
 static const char *LegacyRegistryKey = "Software\\OpenVR-SpaceOverride";
 
-static std::string ReadRegistryValue(const char *key)
+static const char *ProfileValue = "Config";
+static const char *LightSyncValue = "LightSync";
+
+static std::string ReadRegistryValue(const char *key, const char *name)
 {
 	DWORD size = 0;
-	auto result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, "Config", RRF_RT_REG_SZ, 0, 0, &size);
+	auto result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, name, RRF_RT_REG_SZ, 0, 0, &size);
 	if (result != ERROR_SUCCESS)
 	{
 		LogRegistryResult(result);
@@ -441,7 +444,7 @@ static std::string ReadRegistryValue(const char *key)
 	std::string str;
 	str.resize(size);
 
-	result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, "Config", RRF_RT_REG_SZ, 0, &str[0], &size);
+	result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, name, RRF_RT_REG_SZ, 0, &str[0], &size);
 	if (result != ERROR_SUCCESS)
 	{
 		LogRegistryResult(result);
@@ -454,13 +457,13 @@ static std::string ReadRegistryValue(const char *key)
 
 static std::string ReadRegistryKey()
 {
-	std::string str = ReadRegistryValue(RegistryKey);
+	std::string str = ReadRegistryValue(RegistryKey, ProfileValue);
 	if (str.empty())
-		str = ReadRegistryValue(LegacyRegistryKey);
+		str = ReadRegistryValue(LegacyRegistryKey, ProfileValue);
 	return str;
 }
 
-static void WriteRegistryKey(std::string str)
+static void WriteRegistryKey(const char *name, const std::string &str)
 {
 	HKEY hkey;
 	auto result = RegCreateKeyExA(HKEY_CURRENT_USER_LOCAL_SETTINGS, RegistryKey, 0, REG_NONE, 0, KEY_ALL_ACCESS, 0, &hkey, 0);
@@ -472,7 +475,7 @@ static void WriteRegistryKey(std::string str)
 
 	DWORD size = str.size() + 1;
 
-	result = RegSetValueExA(hkey, "Config", 0, REG_SZ, reinterpret_cast<const BYTE*>(str.c_str()), size);
+	result = RegSetValueExA(hkey, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(str.c_str()), size);
 	if (result != ERROR_SUCCESS)
 		LogRegistryResult(result);
 
@@ -515,5 +518,29 @@ void SaveProfile(CalibrationContext &ctx)
 		return;
 	}
 	std::cout << "Saving profile to registry" << std::endl;
-	WriteRegistryKey(serialized);
+	WriteRegistryKey(ProfileValue, serialized);
+}
+
+void LoadLightSync(LightSync &light)
+{
+	std::string str = ReadRegistryValue(RegistryKey, LightSyncValue);
+	picojson::value v;
+	if (str.empty() || !picojson::parse(v, str).empty() || !v.is<picojson::object>())
+		return;
+
+	auto flag = [&v](const char *name) { return v.get(name).is<bool>() && v.get(name).get<bool>(); };
+	light.enabled = flag("enabled");
+	light.paired = flag("paired");
+	light.compare = flag("compare");
+}
+
+void SaveLightSync(LightSync &light)
+{
+	picojson::object o;
+	o["enabled"] = picojson::value(light.enabled);
+	o["paired"] = picojson::value(light.paired);
+	if (light.compare)
+		o["compare"] = picojson::value(true);
+	WriteRegistryKey(LightSyncValue, picojson::value(o).serialize());
+	light.unsaved = false;
 }

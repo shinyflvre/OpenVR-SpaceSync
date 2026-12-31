@@ -39,6 +39,16 @@ bool DriverConnected()
 	return Driver.IsConnected();
 }
 
+bool DriverHasOtherVersion()
+{
+	return !Driver.IsConnected() && Driver.OtherVersion();
+}
+
+void ApplySoon()
+{
+	CalCtx.timeLastScan = -1e9;
+}
+
 struct Pose
 {
 	Eigen::Matrix3d rot;
@@ -778,7 +788,7 @@ void UpdateOpenHouseDetection(double time)
 void SendUniverseLock()
 {
 	protocol::Request req(protocol::RequestSetUniverseLock);
-	req.setUniverseLock.enabled = CalCtx.lockBaseStations && !CalCtx.openHouse;
+	req.setUniverseLock.enabled = CalCtx.lockBaseStations && !CalCtx.openHouse && !CalCtx.lightSync.active && !(CalCtx.lightSync.compare && CalCtx.lightSync.enabled);
 	req.setUniverseLock.calibrating = CalCtx.state != CalibrationState::None;
 	req.setUniverseLock.command = CalCtx.lockCommitPending && CalCtx.state == CalibrationState::None ? 1u : 0u;
 
@@ -1285,9 +1295,117 @@ void ComputeRelativeOffset(CalibrationContext &ctx, const std::vector<Sample> &s
 
 static_assert(vr::k_unTrackedDeviceIndex_Hmd == 0, "HMD index expected to be 0");
 
+static const std::string &ThisComputer()
+{
+	static const std::string name = []
+	{
+		wchar_t wide[MAX_COMPUTERNAME_LENGTH + 1] = {};
+		DWORD length = MAX_COMPUTERNAME_LENGTH + 1;
+		if (!GetComputerNameW(wide, &length))
+			return std::string("PC");
+		char text[4 * (MAX_COMPUTERNAME_LENGTH + 1)] = {};
+		WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof text, nullptr, nullptr);
+		return std::string(text);
+	}();
+	return name;
+}
+
+static void UpdateLightSync(CalibrationContext &ctx)
+{
+	LightSync &light = ctx.lightSync;
+	if (!Driver.IsConnected())
+	{
+		light.driverGone();
+		return;
+	}
+
+	protocol::Response now = Driver.SendBlocking(protocol::Request(protocol::RequestGetLightSyncStatus));
+	if (now.type == protocol::ResponseLightSyncStatus)
+		light.update(now.lightSyncStatus, ctx.timeLastTick);
+
+	protocol::Request req(protocol::RequestSetLightSync);
+	req.setLightSync = light.request(ThisComputer());
+	Driver.SendBlocking(req);
+	if (light.unsaved)
+		SaveLightSync(light);
+}
+
+static void ApplyLightSync(CalibrationContext &ctx)
+{
+	protocol::Request hmd(protocol::RequestSetHmdTracker);
+	hmd.setHmdTracker = {};
+	auto &h = hmd.setHmdTracker;
+	h.hmdID = vr::k_unTrackedDeviceIndex_Hmd;
+	h.trackerID = vr::k_unTrackedDeviceIndexInvalid;
+	h.stayHipID = vr::k_unTrackedDeviceIndexInvalid;
+	h.enabled = true;
+	h.followSlamHmd = true;
+	h.slamFallback = ctx.fallbackToSlam;
+	h.predictionTime = ctx.predictionTime;
+	h.enableAngularVelocity = ctx.enableAngularVelocity;
+	h.offsetRotation = h.calibrationRotation = { 1, 0, 0, 0 };
+	h.calibrationScale = 1.0;
+	h.hmdScale = 1.0;
+	h.calibrationLatencyValid = ctx.calibrationLatencyValid && ctx.hmdSerial == GetDeviceSerial(vr::k_unTrackedDeviceIndex_Hmd);
+	h.calibrationLatencyRot = ctx.calibrationLatencyRot;
+	h.calibrationLatencyPos = ctx.calibrationLatencyPos;
+	Driver.SendBlocking(hmd);
+
+	for (uint32_t id = 0; id < vr::k_unMaxTrackedDeviceCount; ++id)
+	{
+		if (vr::VRSystem()->GetTrackedDeviceClass(id) == vr::TrackedDeviceClass_Invalid)
+			continue;
+
+		protocol::Request sync(protocol::RequestSetSlamSync);
+		sync.setSlamSync = { id, false };
+		Driver.SendBlocking(sync);
+
+		if (id == vr::k_unTrackedDeviceIndex_Hmd || GetDeviceTrackingSystem(id) != "lighthouse")
+		{
+			ResetAndDisableOffsets(id);
+			continue;
+		}
+		double known = GetLighthouseModelScale(id);
+		protocol::Request device(protocol::RequestSetDeviceTransform);
+		device.setDeviceTransform = { id, true, { 0, 0, 0 }, { 1, 0, 0, 0 }, known > 0.0 ? known : 1.0 };
+		Driver.SendBlocking(device);
+	}
+
+	SendOneEuroParams();
+	SendUniverseLock();
+
+	protocol::Response status = Driver.SendBlocking(protocol::Request(protocol::RequestGetStatus));
+	if (status.type == protocol::ResponseStatus)
+		ctx.driverStatus = status.status;
+}
+
+static void RestoreChaperone(CalibrationContext &ctx)
+{
+	if (!ctx.chaperone.valid || !ctx.chaperone.autoApply)
+		return;
+
+	uint32_t quadCount = 0;
+	vr::VRChaperoneSetup()->GetLiveCollisionBoundsInfo(nullptr, &quadCount);
+
+	// Heuristic: when SteamVR resets to a blank-ish chaperone, it uses empty geometry,
+	// but manual adjustments (e.g. via a play space mover) will not touch geometry.
+	if (quadCount != ctx.chaperone.geometry.size())
+		ApplyChaperoneBounds();
+}
+
 void ScanAndApplyProfile(CalibrationContext &ctx)
 {
 	char buffer[vr::k_unMaxPropertyStringSize];
+	UpdateLightSync(ctx);
+	if (ctx.lightSync.active)
+	{
+		ctx.enabled = false;
+		ApplyLightSync(ctx);
+		if (ctx.validProfile && ctx.followSlamHmd)
+			RestoreChaperone(ctx);
+		return;
+	}
+
 	ctx.enabled = ctx.validProfile;
 
 	if (ctx.enabled)
@@ -1453,18 +1571,8 @@ void ScanAndApplyProfile(CalibrationContext &ctx)
 		std::cerr << "Failed to read driver status: " << e.what() << std::endl;
 	}
 
-	if (ctx.enabled && ctx.chaperone.valid && ctx.chaperone.autoApply)
-	{
-		uint32_t quadCount = 0;
-		vr::VRChaperoneSetup()->GetLiveCollisionBoundsInfo(nullptr, &quadCount);
-
-		// Heuristic: when SteamVR resets to a blank-ish chaperone, it uses empty geometry,
-		// but manual adjustments (e.g. via a play space mover) will not touch geometry.
-		if (quadCount != ctx.chaperone.geometry.size())
-		{
-			ApplyChaperoneBounds();
-		}
-	}
+	if (ctx.enabled)
+		RestoreChaperone(ctx);
 }
 
 static double lastGoodSampleTime = 0.0;
@@ -1502,7 +1610,7 @@ static int coplanarRetries = 0;
 
 void StartCalibration()
 {
-	if (!vr::VRSystem())
+	if (!vr::VRSystem() || CalCtx.lightSync.active)
 		return;
 
 	CalCtx.lastCalibrationOk = false;

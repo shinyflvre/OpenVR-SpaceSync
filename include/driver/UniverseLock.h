@@ -111,6 +111,41 @@ namespace universe
 			return s;
 		}
 
+		void adopt(bool on, const std::map<std::string, Frame>& places, const Frame& into)
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			loaded = true;
+			enabled = on;
+			refs = places;
+			universeFix = into;
+		}
+
+		void baseSeen(uint32_t id, const std::string& serial, const Frame& place)
+		{
+			if (id >= vr::k_unMaxTrackedDeviceCount || serial.empty())
+				return;
+			std::lock_guard<std::mutex> lock(mutex);
+			Dev& d = devs[id];
+			if (d.serial != serial)
+				d.reports.clear();
+			d.kind = Base;
+			d.serial = serial;
+			remember(d, place);
+		}
+
+		bool basePlace(uint32_t id, Frame& place)
+		{
+			if (id >= vr::k_unMaxTrackedDeviceCount)
+				return false;
+			std::lock_guard<std::mutex> lock(mutex);
+			const Dev& d = devs[id];
+			auto it = refs.find(d.serial);
+			if (!enabled || d.kind != Base || it == refs.end())
+				return false;
+			place = it->second;
+			return true;
+		}
+
 		void apply(uint32_t id, vr::DriverPose_t& pose, double now, uint32_t hmdID)
 		{
 			if (id >= vr::k_unMaxTrackedDeviceCount)
@@ -338,6 +373,11 @@ namespace universe
 			if (!pose.poseIsValid || n < 0.5 || d.serial.empty())
 				return;
 			Frame f = { quaternionNormalize(pose.qWorldFromDriverRotation * pose.qRotation), FrameApply({ quaternionNormalize(pose.qWorldFromDriverRotation), vecFromArray(pose.vecWorldFromDriverTranslation) }, vecFromArray(pose.vecPosition)) };
+			remember(d, f);
+		}
+
+		void remember(Dev& d, const Frame& f)
+		{
 			if (!d.reports.empty() && FrameDistance(d.reports.back(), f) < 1e-6)
 				return;
 			d.reports.push_back(f);

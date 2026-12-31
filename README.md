@@ -22,6 +22,30 @@ It is a fork of Nyabsi's [OpenVR SpaceOverride](https://github.com/Nyabsi/OpenVR
 
 Both modes share the same calibration. Switching is one checkbox and does not require recalibration.
 
+## Light Sync (beta, Galaxy XR)
+
+**Light Sync Driven** works like Follow SLAM HMD, but without a tracker on your head. The headset's own tracking cameras see the light of your base stations, and SpaceSync works out the alignment from that. There is nothing to calibrate: put the headset on, look around the room and wait until the circle says Aligned.
+
+What you need:
+
+* A rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Other headsets are not supported yet.
+
+* Base stations 2.0. At least two of them should be in view of the headset now and then.
+
+* PC and headset in the same network. No cable needed.
+
+How to set it up:
+
+1. Start SteamVR and open SpaceSync on the PC.
+
+2. Open the SpaceSync app on the headset and press Start. Allow root access when KernelSU asks for it.
+
+3. Pick **Light Sync Driven** in SpaceSync. Both sides show the same six digit code. Confirm it on the headset.
+
+From then on SpaceSync connects by itself whenever the app is running. While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off Light Sync** brings back the mode you used before.
+
+The app never stores or sends camera images. Only the positions and times of light spots leave the headset, encrypted, and only to the PC you confirmed.
+
 ## How it compares
 
 ### Space Calibrator
@@ -117,6 +141,10 @@ The installer lands in `dev-resources\SpaceSync_Installer.exe`. Git submodules a
 * pushrax (tach) for OpenVR SpaceCalibrator, the calibration math and the driver hook idea.
 
 * bd_, ArcticFox8515 and hyblocker for showing that continuous calibration with a head tracker is the way to go.
+
+* CreoleVR for QuestLHSync, which showed that headset cameras can see base stations. The sweep plane formulas in Light Sync come from there (MIT).
+
+* Loup Vaillant for Monocypher, which encrypts the link between headset and PC.
 
 * Fonts: Manrope and JetBrains Mono, both SIL Open Font License.
 

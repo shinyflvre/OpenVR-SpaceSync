@@ -1,0 +1,841 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Added by Shinyflvres, 2026-12-31. Part of SpaceSync, a modified version of OpenVR-SpaceOverride by Nyabsi (AGPL-3.0). See NOTICE.md
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <windows.h>
+#include <dpapi.h>
+
+#include "CameraSource.h"
+#include "Logging.h"
+
+extern "C"
+{
+#include "ss_link.h"
+}
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+#pragma comment(lib, "crypt32.lib")
+
+namespace camera
+{
+	namespace
+	{
+		static_assert(static_cast<int>(Hint::LookAround) == SSL_LOOK_AROUND && static_cast<int>(Hint::OneStation) == SSL_ONE_STATION && static_cast<int>(Hint::BrightLight) == SSL_BRIGHT_LIGHT);
+		static_assert(static_cast<int>(Hint::NoDevices) == SSL_NO_DEVICES && static_cast<int>(Hint::StationsDisagree) == SSL_DISAGREE && static_cast<int>(Hint::NoPose) == SSL_NO_POSE);
+		static_assert(static_cast<int>(State::Searching) == SSL_SEARCHING && static_cast<int>(State::Checking) == SSL_CHECKING && static_cast<int>(State::Aligned) == SSL_ALIGNED && static_cast<int>(State::Holding) == SSL_HOLDING);
+		constexpr size_t MaxQueue = 2048;
+		constexpr size_t MaxPaired = 16;
+		constexpr double SaveSeconds = 60.0;
+		constexpr double LeadSigma = 0.004;
+		constexpr uint32_t PairMagic = 0x31505353u;
+
+		double Now()
+		{
+			LARGE_INTEGER c, f;
+			QueryPerformanceCounter(&c);
+			QueryPerformanceFrequency(&f);
+			return static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
+		}
+
+		std::filesystem::path DataFolder()
+		{
+			wchar_t text[MAX_PATH] = L"";
+			DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", text, MAX_PATH);
+			if (n == 0 || n >= MAX_PATH)
+				return {};
+			return std::filesystem::path(text) / L"SpaceSync" / L"cameras";
+		}
+
+		std::string KeyName(const Key& key)
+		{
+			std::string name;
+			char part[3];
+			for (int i = 0; i < 8; i++)
+			{
+				snprintf(part, sizeof part, "%02x", key[i]);
+				name += part;
+			}
+			return name;
+		}
+
+		bool WriteWhole(const std::filesystem::path& path, const std::string& content)
+		{
+			std::error_code error;
+			std::filesystem::create_directories(path.parent_path(), error);
+			std::filesystem::path fresh = path;
+			fresh += L".new";
+			{
+				std::ofstream file(fresh, std::ios::binary | std::ios::trunc);
+				file.write(content.data(), static_cast<std::streamsize>(content.size()));
+				if (!file.flush())
+					return false;
+			}
+			return MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+		}
+
+		std::string ReadWhole(const std::filesystem::path& path)
+		{
+			std::ifstream file(path, std::ios::binary);
+			std::ostringstream text;
+			if (file)
+				text << file.rdbuf();
+			return text.str();
+		}
+
+		const char* StateName(State s)
+		{
+			switch (s)
+			{
+			case State::Searching: return "looking for base stations";
+			case State::Checking: return "checking";
+			case State::Aligned: return "aligned";
+			case State::Holding: return "holding the last alignment";
+			}
+			return "";
+		}
+
+		template <class T, class Visit>
+		void EachNumber(T& l, Visit visit)
+		{
+			for (auto* v : { &l.turn, &l.turnSigma, &l.head, &l.headSigma })
+			{
+				visit(v->x);
+				visit(v->y);
+				visit(v->z);
+			}
+			for (auto* d : { &l.delay, &l.delaySigma, &l.scale, &l.scaleSigma, &l.clockRate, &l.clockRateSigma })
+				visit(*d);
+		}
+	}
+
+	Source::Source(Exchange& e, std::vector<std::filesystem::path> logs) : exchange(e), link(*this), folder(DataFolder()), history(std::move(logs))
+	{
+	}
+
+	Source::~Source()
+	{
+		stop();
+	}
+
+	bool Source::start(const std::string& computerName)
+	{
+		LinkConfig config;
+		config.computerName = name = computerName;
+		if (!loadPairs(config))
+		{
+			if (!CameraLink::random(config.secret.data(), config.secret.size()))
+				return false;
+			LOG("Light Sync: new key for this PC created");
+		}
+		{
+			std::lock_guard<std::mutex> lock(pairMutex);
+			secret = config.secret;
+			paired = config.paired;
+			lastAddress = config.lastAddress;
+		}
+		savePairs();
+		quit = false;
+		thread = std::thread([this] { solve(); });
+		if (!link.start(config))
+		{
+			LOG("Light Sync: network could not be opened");
+			stop();
+			return false;
+		}
+		LOG("Light Sync: started, %zu paired headset(s)", config.paired.size());
+		return true;
+	}
+
+	void Source::stop()
+	{
+		link.stop();
+		{
+			std::lock_guard<std::mutex> lock(queueMutex);
+			quit = true;
+		}
+		queueSignal.notify_all();
+		if (thread.joinable())
+		{
+			thread.join();
+			LOG("Light Sync: stopped");
+		}
+	}
+
+	void Source::allowPairing(bool allow) { link.allowPairing(allow); }
+	void Source::wantCameras(bool want) { link.wantCameras(want); }
+	void Source::connectTo(const std::string& address) { link.connectTo(address); }
+
+	void Source::useMemory(bool use)
+	{
+		{
+			std::lock_guard<std::mutex> lock(queueMutex);
+			if (memoryWanted == use)
+				return;
+			memoryWanted = use;
+			stationsChanged = true;
+		}
+		queueSignal.notify_all();
+	}
+
+	void Source::realign()
+	{
+		{
+			std::lock_guard<std::mutex> lock(queueMutex);
+			restart = true;
+		}
+		queueSignal.notify_all();
+	}
+
+	void Source::forget()
+	{
+		std::vector<Key> known;
+		{
+			std::lock_guard<std::mutex> lock(pairMutex);
+			known.swap(paired);
+			lastAddress.clear();
+		}
+		std::error_code error;
+		for (const Key& k : known)
+			std::filesystem::remove(folder / (KeyName(k) + ".txt"), error);
+		savePairs();
+		LOG("Light Sync: %zu headset(s) forgotten", known.size());
+
+		link.stop();
+		LinkConfig config;
+		config.computerName = name;
+		{
+			std::lock_guard<std::mutex> lock(pairMutex);
+			config.secret = secret;
+		}
+		if (!link.start(config))
+			LOG("Light Sync: network could not be opened");
+	}
+
+	void Source::stations(const std::vector<Station>& list)
+	{
+		std::lock_guard<std::mutex> lock(queueMutex);
+		stationList = list;
+		stationsChanged = true;
+	}
+
+	bool Source::loadPairs(LinkConfig& config)
+	{
+		std::string stored = ReadWhole(folder / "headsets.dat");
+		if (stored.empty())
+			return false;
+		DATA_BLOB in{ static_cast<DWORD>(stored.size()), reinterpret_cast<BYTE*>(stored.data()) }, out{};
+		if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
+		{
+			LOG("Light Sync: stored headsets belong to another Windows user or are damaged, pairing starts over");
+			return false;
+		}
+		const uint8_t* p = out.pbData;
+		size_t size = out.cbData;
+		uint32_t head[2] = {};
+		bool good = size >= sizeof head;
+		if (good)
+			memcpy(head, p, sizeof head);
+		good = good && head[0] == PairMagic && head[1] <= MaxPaired && size == sizeof head + 32 + 32ull * head[1] + 16;
+		if (good)
+		{
+			p += sizeof head;
+			memcpy(config.secret.data(), p, 32);
+			p += 32;
+			for (uint32_t i = 0; i < head[1]; i++, p += 32)
+			{
+				Key k;
+				memcpy(k.data(), p, 32);
+				config.paired.push_back(k);
+			}
+			char address[17] = "";
+			memcpy(address, p, 16);
+			config.lastAddress = address;
+		}
+		SecureZeroMemory(out.pbData, out.cbData);
+		LocalFree(out.pbData);
+		return good;
+	}
+
+	void Source::savePairs()
+	{
+		std::string plain;
+		{
+			std::lock_guard<std::mutex> lock(pairMutex);
+			uint32_t head[2] = { PairMagic, static_cast<uint32_t>(paired.size()) };
+			plain.append(reinterpret_cast<const char*>(head), sizeof head);
+			plain.append(reinterpret_cast<const char*>(secret.data()), secret.size());
+			for (const Key& k : paired)
+				plain.append(reinterpret_cast<const char*>(k.data()), k.size());
+			char address[16] = "";
+			snprintf(address, sizeof address, "%s", lastAddress.c_str());
+			plain.append(address, sizeof address);
+		}
+		DATA_BLOB in{ static_cast<DWORD>(plain.size()), reinterpret_cast<BYTE*>(plain.data()) }, out{};
+		bool done = CryptProtectData(&in, L"SpaceSync headsets", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out) != 0;
+		SecureZeroMemory(plain.data(), plain.size());
+		if (done)
+		{
+			done = WriteWhole(folder / "headsets.dat", std::string(reinterpret_cast<char*>(out.pbData), out.cbData));
+			LocalFree(out.pbData);
+		}
+		if (!done)
+			LOG("Light Sync: the paired headsets could not be saved");
+	}
+
+	void Source::post(Message message)
+	{
+		{
+			std::lock_guard<std::mutex> lock(queueMutex);
+			if (queue.size() >= MaxQueue)
+			{
+				auto oldest = std::find_if(queue.begin(), queue.end(), [](const Message& m) { return m.kind == Message::SpotFrame; });
+				if (oldest != queue.end())
+					queue.erase(oldest);
+			}
+			queue.push_back(std::move(message));
+		}
+		queueSignal.notify_one();
+	}
+
+	void Source::onConnected(const Key& headset, bool newlyPaired, const ssl_hello& hello)
+	{
+		{
+			std::lock_guard<std::mutex> lock(pairMutex);
+			if (newlyPaired)
+			{
+				if (paired.size() >= MaxPaired)
+					paired.erase(paired.begin());
+				paired.push_back(headset);
+			}
+			lastAddress = link.status().address;
+		}
+		savePairs();
+		{
+			std::lock_guard<std::mutex> lock(statusMutex);
+			sessions++;
+		}
+		Message m;
+		m.kind = Message::Connected;
+		m.headset = headset;
+		m.frame.count = static_cast<uint8_t>((std::min<int>)(hello.cameras, maxCameras));
+		m.frame.camera = static_cast<uint8_t>(hello.headset);
+		post(std::move(m));
+	}
+
+	void Source::onLens(const ssl_camera& c)
+	{
+		static_assert(SSL_GRID == lensGrid);
+		Message m;
+		m.kind = Message::LensGrid;
+		m.lens = std::make_unique<LensData>();
+		m.lens->angle.assign(&c.angle[0][0], &c.angle[0][0] + SSL_GRID * SSL_GRID * 2);
+		Lens& l = m.lens->lens;
+		l.camera = c.id;
+		l.width = c.width;
+		l.height = c.height;
+		l.headFromCamera = { { c.q[0], c.q[1], c.q[2], c.q[3] }, { c.t[0], c.t[1], c.t[2] } };
+		post(std::move(m));
+	}
+
+	void Source::onSpots(const ssl_spots& frame, const ssl_spot* spots, const ClockFit& clock)
+	{
+		static_assert(sizeof(Spot) == sizeof(ssl_spot) && SSL_MAX_SPOTS == maxSpots);
+		Message m;
+		m.kind = Message::SpotFrame;
+		m.frame.camera = frame.camera;
+		m.frame.count = frame.count;
+		m.frame.sequence = frame.sequence;
+		m.frame.exposureNs = frame.exposure_ns;
+		m.frame.startNs = frame.start_ns;
+		m.spots.resize(frame.count);
+		if (frame.count)
+			memcpy(m.spots.data(), spots, frame.count * sizeof(Spot));
+		m.clock.headsetNs = frame.start_ns;
+		m.clock.pcSeconds = clock.toPc(static_cast<double>(frame.start_ns) * 1e-9);
+		m.clock.drift = clock.drift;
+		m.clock.sigma = clock.sigma;
+		post(std::move(m));
+	}
+
+	void Source::onRealign()
+	{
+		LOG("Light Sync: align again, asked for in the headset");
+		realign();
+	}
+
+	void Source::onLost()
+	{
+		Message m;
+		m.kind = Message::Lost;
+		post(std::move(m));
+	}
+
+	void Source::onLog(const char* text) { LOG("Light Sync: %s", text); }
+
+	void Source::feedHead()
+	{
+		exchange.head.since(headCursor, [this](const HeadEvent& e)
+		{
+			record.head(e);
+			if (e.kind == HeadEvent::Sample)
+			{
+				solver->head(e.sample);
+				lastHead = Now();
+			}
+			else if (e.known)
+			{
+				solver->headJump(e.sample.epoch, &e.jump, e.sigmaYaw, e.sigmaPlace);
+				Placement moved = Compose(PlacementOf(e.jump, 1.0), PlacementOf(last.headsetFromLighthouse, last.scale));
+				last.headsetFromLighthouse = RelationOf(moved.rotation, moved.translation);
+			}
+			else
+			{
+				renew = true;
+				placeStations();
+				solver->headJump(e.sample.epoch, nullptr);
+				if (lastValid)
+					solver->seed(last);
+			}
+		});
+		exchange.devices.since(deviceCursor, [this](const DeviceSample& s)
+		{
+			record.device(s);
+			solver->device(s);
+		});
+		if (record.active())
+		{
+			exchange.rawDevices.since(rawDeviceCursor, [this](const RawDevice& d) { record.raw(d); });
+			exchange.rawPlacements.since(rawPlacementCursor, [this](const RawPlacement& p) { record.raw(p); });
+		}
+	}
+
+	void Source::giveLenses()
+	{
+		Lens list[maxCameras];
+		for (size_t i = 0; i < lenses.size(); i++)
+		{
+			list[i] = lenses[i]->lens;
+			list[i].angle = reinterpret_cast<const float(*)[2]>(lenses[i]->angle.data());
+		}
+		solver->lenses(list, static_cast<int>(lenses.size()));
+		if (lenses.size() == lensesExpected)
+			record.lenses(list, static_cast<int>(lenses.size()));
+	}
+
+	void Source::take(Message& m)
+	{
+		switch (m.kind)
+		{
+		case Message::Connected:
+			if (headsetKnown && m.headset != current)
+			{
+				saveLearned();
+				solver->reset();
+				lastValid = false;
+			}
+			if (!headsetKnown || m.headset != current)
+			{
+				current = m.headset;
+				headsetKnown = true;
+				loadLearned();
+			}
+			lenses.clear();
+			lenses.reserve(m.frame.count);
+			lensesExpected = m.frame.count;
+			break;
+
+		case Message::LensGrid:
+		{
+			auto same = std::find_if(lenses.begin(), lenses.end(), [&](const auto& l) { return l->lens.camera == m.lens->lens.camera; });
+			if (same != lenses.end())
+				*same = std::move(m.lens);
+			else if (lenses.size() < maxCameras)
+				lenses.push_back(std::move(m.lens));
+			giveLenses();
+			break;
+		}
+
+		case Message::SpotFrame:
+			solver->clock(m.clock);
+			m.frame.spots = m.spots.data();
+			record.frame(m.frame, m.clock, Now());
+			solver->frame(m.frame);
+			break;
+
+		case Message::Lost:
+			break;
+		}
+	}
+
+	void Source::loadLearned()
+	{
+		std::istringstream text(ReadWhole(folder / (KeyName(current) + ".txt")));
+		std::string name;
+		int version = 0;
+		Learned l;
+		Alignment a;
+		uint64_t frame = 0;
+		text >> name >> version;
+		if (name == "SpaceSyncCameras" && (version == 2 || version == 3))
+		{
+			EachNumber(l, [&](double& v) { text >> v; });
+			auto& r = a.headsetFromLighthouse;
+			text >> r.rotation.w >> r.rotation.x >> r.rotation.y >> r.rotation.z >> r.translation.x >> r.translation.y >> r.translation.z >> a.scale;
+			if (version == 3)
+				text >> frame;
+			if (text)
+			{
+				solver->useLearned(l);
+				if (frame == heldFrame)
+					solver->seed(a);
+				LOG("Light Sync: values learned in earlier sessions loaded");
+				return;
+			}
+		}
+		solver->useLearned(galaxyXrStart());
+	}
+
+	void Source::saveLearned()
+	{
+		Learned l;
+		if (!unsaved || !headsetKnown || !lastValid || !solver->learned(l))
+			return;
+		std::ostringstream text;
+		text << "SpaceSyncCameras 3\n" << std::setprecision(17);
+		EachNumber(l, [&](double& v) { text << v << ' '; });
+		const auto& r = last.headsetFromLighthouse;
+		text << '\n' << r.rotation.w << ' ' << r.rotation.x << ' ' << r.rotation.y << ' ' << r.rotation.z << ' '
+			<< r.translation.x << ' ' << r.translation.y << ' ' << r.translation.z << ' ' << last.scale << '\n' << heldFrame << '\n';
+		if (WriteWhole(folder / (KeyName(current) + ".txt"), text.str()))
+			unsaved = false;
+	}
+
+	void Source::saveSight()
+	{
+		if (!heldFrame)
+			return;
+		StationShift list[maxStations];
+		const int n = solver->shifts(list, maxStations);
+		if (n <= 0 || !sight.learn(heldFrame, held, sighted, std::vector<StationShift>(list, list + n)))
+			return;
+		if (WriteWhole(folder / "sight.txt", sight.text()))
+			sight.saved();
+		else
+			LOG("Light Sync: the base station positions seen by the cameras could not be saved");
+	}
+
+	void Source::loadMemory()
+	{
+		if (memoryRead)
+			return;
+		memoryRead = true;
+		if (sight.read(ReadWhole(folder / "sight.txt")))
+			LOG("Light Sync: base station positions seen by the cameras in %.0f session(s) loaded", sight.sessions());
+		const std::filesystem::path path = folder / "stations.txt";
+		if (memory.read(ReadWhole(path)))
+		{
+			LOG("Light Sync: base station positions averaged over %.0f measurement(s) loaded", memory.leastCount());
+			return;
+		}
+		SYSTEMTIME clock;
+		GetLocalTime(&clock);
+		const double timeOfDay = clock.wHour * 3600.0 + clock.wMinute * 60.0 + clock.wSecond;
+		for (size_t i = 0; i < history.size(); i++)
+		{
+			std::ifstream log(history[i], std::ios::binary);
+			if (log)
+				memory.learnFrom(log, i + 1 < history.size() ? -1.0 : timeOfDay);
+		}
+		if (memory.empty())
+			return;
+		LOG("Light Sync: base station positions averaged over %.0f earlier measurement(s) from SteamVR", memory.leastCount());
+		if (!WriteWhole(path, memory.text()))
+			LOG("Light Sync: the base station positions could not be saved");
+	}
+
+	void Source::startOver(const universe::Frame& change)
+	{
+		Learned kept;
+		const bool have = solver->learned(kept);
+		solver->reset();
+		solver->stations(nullptr, 0);
+		if (headsetKnown)
+			loadLearned();
+		if (have)
+			solver->useLearned(kept);
+		if (!lastValid)
+			return;
+		const Placement moved = Compose(PlacementOf(last.headsetFromLighthouse, last.scale), { change.q, change.t, 1.0 });
+		last.headsetFromLighthouse = RelationOf(moved.rotation, moved.translation);
+		solver->seed(last);
+	}
+
+	void Source::placeStations()
+	{
+		if (memory.observe(rawStations, Now()))
+		{
+			LOG("Light Sync: base station positions averaged over %.0f measurement(s)", memory.leastCount());
+			if (!WriteWhole(folder / "stations.txt", memory.text()))
+				LOG("Light Sync: the base station positions could not be saved");
+		}
+
+		const StationMemory::Layout seen = StationMemory::layoutOf(rawStations);
+		if (seen.empty())
+		{
+			solver->stations(nullptr, 0);
+			return;
+		}
+
+		StationMemory::Placed placed;
+		const bool on = memoryOn && memory.place(rawStations, renew || heldFrame != memory.frame() ? StationMemory::Layout{} : held, Now(), placed);
+		const uint64_t frame = on ? memory.frame() : 0;
+		renew = false;
+
+		StationLayout next;
+		next.number = given.number;
+		next.active = on;
+		if (on)
+		{
+			next.into = placed.into;
+			next.places = placed.places;
+		}
+		if (frame != heldFrame || next.number == 0)
+		{
+			bool same = heldFrame == 0 && next.number != 0;
+			for (const auto& [id, f] : seen)
+				same = same && on && universe::FrameDistance(f, next.places.at(id)) < 1e-4;
+			heldFrame = frame;
+			if (!same)
+			{
+				next.number = ++exchange.layouts;
+				startOver(universe::FrameMul(given.into, universe::FrameInv(next.into)));
+			}
+		}
+		held = next.places;
+
+		bool changed = next.number != given.number || next.active != given.active || next.places.size() != given.places.size();
+		for (const auto& [id, f] : next.places)
+		{
+			auto it = given.places.find(id);
+			changed = changed || it == given.places.end() || universe::FrameDistance(f, it->second) > 1e-6;
+		}
+		if (changed || universe::FrameDistance(next.into, given.into) > 1e-4)
+		{
+			given = next;
+			exchange.layout.publish(given);
+			if (on && changed)
+				LOG("Light Sync: %zu base stations at their averaged positions, SteamVR's own are up to %.1f cm off%s", seen.size(), placed.furthest * 100.0,
+					placed.moved ? ", a moved one is used where SteamVR sees it" : "");
+		}
+
+		std::vector<Station> list = on ? memory.stations(rawStations, held) : rawStations;
+		record.places(on, list);
+		const StationSight::Offsets offsets = on ? sight.offsets(frame, held, memory.layout()) : StationSight::Offsets{};
+		if (offsets.empty() != sighted.empty())
+			LOG("Light Sync: base station positions seen by the cameras are %s", offsets.empty() ? "not used" : "used");
+		sighted = offsets;
+		for (Station& s : list)
+		{
+			auto it = sighted.find(s.id);
+			const Vector v = it == sighted.end() ? Vector{} : it->second;
+			s.pose.translation = { s.pose.translation.x + v.x, s.pose.translation.y + v.y, s.pose.translation.z + v.z };
+			record.sight(s.channel, v);
+		}
+		solver->stations(list.data(), static_cast<int>((std::min)(list.size(), static_cast<size_t>(maxStations))));
+	}
+
+	void Source::report(double now)
+	{
+		Status s = solver->status();
+		if (now - lastHead > 2.0)
+			s.hint = Hint::NoPose;
+		ssl_result r{};
+		r.state = static_cast<uint8_t>(s.state);
+		r.hint = static_cast<uint8_t>(s.hint);
+		for (int i = 0; i < maxStations; i++)
+		{
+			const ChannelStatus& c = s.channels[i];
+			uint16_t bit = static_cast<uint16_t>(1u << i);
+			r.known |= c.known ? bit : 0;
+			r.confirmed |= c.confirmed ? bit : 0;
+			r.candidate |= c.candidate ? bit : 0;
+			r.age_ms[i] = c.age >= 0.0 && c.age < 4.0e6 ? static_cast<uint32_t>(c.age * 1000.0) : UINT32_MAX;
+		}
+		link.setResult(r);
+		if (s.state != loggedState)
+		{
+			LOG("Light Sync: %s (%d of %d base stations confirmed, %d sightings, expected error at the hands %.1f cm)",
+				StateName(s.state), s.stationsConfirmed, s.stationsKnown, s.sightings, s.sigmaHand * 100.0);
+			loggedState = s.state;
+		}
+		Learned l;
+		if (s.state == State::Aligned && solver->learned(l) && l.delaySigma > 0.0 && l.delaySigma < LeadSigma)
+			exchange.headLead.store(l.delay);
+		{
+			std::lock_guard<std::mutex> lock(statusMutex);
+			shared = s;
+		}
+		if (now >= nextSave)
+		{
+			nextSave = now + SaveSeconds;
+			if (s.state == State::Aligned)
+			{
+				saveLearned();
+				saveSight();
+			}
+		}
+	}
+
+	void Source::solve()
+	{
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		for (;;)
+		{
+			try
+			{
+				loadMemory();
+				solver = std::make_unique<Solver>();
+				lastValid = false;
+				record.open(folder / "record", Now());
+				if (headsetKnown)
+				{
+					loadLearned();
+					giveLenses();
+				}
+				headCursor = exchange.head.end();
+				deviceCursor = exchange.devices.end();
+				nextReport = 0.0;
+				nextSave = Now() + SaveSeconds;
+				rawDeviceCursor = exchange.rawDevices.end();
+				rawPlacementCursor = exchange.rawPlacements.end();
+				exchange.recording.store(record.active());
+				std::deque<Message> work;
+				for (;;)
+				{
+					bool again = false, fresh = false;
+					{
+						std::unique_lock<std::mutex> lock(queueMutex);
+						if (!solver->busy())
+							queueSignal.wait_for(lock, std::chrono::milliseconds(headsetKnown ? 50 : 500), [this] { return quit || restart || stationsChanged || !queue.empty(); });
+						if (quit)
+							break;
+						work.swap(queue);
+						again = restart;
+						fresh = stationsChanged;
+						restart = stationsChanged = false;
+						if (fresh)
+						{
+							rawStations = stationList;
+							memoryOn = memoryWanted;
+						}
+					}
+					if (again)
+					{
+						record.again(Now());
+						Learned kept;
+						if (solver->learned(kept))
+							solver->useLearned(kept);
+						solver->reset();
+						renew = true;
+					}
+					if (fresh)
+						record.stations(rawStations);
+					if (fresh || again)
+						placeStations();
+					feedHead();
+					for (Message& m : work)
+						take(m);
+					work.clear();
+
+					double now = Now();
+					Alignment a;
+					if (solver->step(now, a))
+					{
+						if (a.immediate)
+							LOG("Light Sync: new alignment taken at once, expected error at the hands %.1f cm, scale %.4f", a.sigmaHand * 100.0, a.scale);
+						a.layout = given.number;
+						record.result(a, now);
+						last = a;
+						lastValid = unsaved = true;
+						exchange.alignment.publish(a);
+					}
+					if (now >= nextReport)
+					{
+						nextReport = now + 1.0;
+						report(now);
+						record.flush();
+					}
+				}
+				saveLearned();
+				saveSight();
+				return;
+			}
+			catch (const std::exception& e)
+			{
+				LOG("Light Sync: the alignment stopped with an error (%s)", e.what());
+			}
+			std::unique_lock<std::mutex> lock(queueMutex);
+			queue.clear();
+			stationsChanged = true;
+			{
+				std::lock_guard<std::mutex> inner(statusMutex);
+				failures++;
+				shared = {};
+				if (failures > 3)
+					return;
+			}
+			queueSignal.wait_for(lock, std::chrono::seconds(2), [this] { return quit; });
+			if (quit)
+				return;
+		}
+	}
+
+	void Source::status(protocol::LightSyncStatus& out) const
+	{
+		LinkStatus l = link.status();
+		out.link = static_cast<int32_t>(l.phase);
+		out.cameraState = l.cameraState;
+		out.cameraReason = l.cameraReason;
+		out.frameRate = static_cast<float>(l.framesPerSecond);
+		out.clockMs = static_cast<float>(l.clockSigma * 1000.0);
+		out.battery = l.battery;
+		snprintf(out.name, sizeof out.name, "%s", l.name.c_str());
+		snprintf(out.address, sizeof out.address, "%s", l.address.c_str());
+		snprintf(out.code, sizeof out.code, "%s", l.code.c_str());
+		snprintf(out.firmware, sizeof out.firmware, "%s", l.firmware.c_str());
+		out.found = 0;
+		for (const FoundHeadset& f : l.found)
+		{
+			if (out.found >= protocol::MaxLightSyncHeadsets)
+				break;
+			auto& h = out.headsets[out.found++];
+			snprintf(h.name, sizeof h.name, "%s", f.name.c_str());
+			snprintf(h.address, sizeof h.address, "%s", f.address.c_str());
+			h.paired = f.paired;
+			h.open = f.open;
+		}
+
+		std::lock_guard<std::mutex> lock(statusMutex);
+		out.sessions = sessions;
+		out.failed = failures > 3;
+		out.state = static_cast<int32_t>(shared.state);
+		out.hint = static_cast<int32_t>(shared.hint);
+		out.known = out.confirmed = 0;
+		for (int i = 0; i < maxStations; i++)
+		{
+			out.known |= shared.channels[i].known ? 1u << i : 0u;
+			out.confirmed |= shared.channels[i].confirmed ? 1u << i : 0u;
+		}
+		out.sigmaHandM = static_cast<float>(shared.sigmaHand);
+		out.missDeg = static_cast<float>(shared.missDegrees);
+	}
+}

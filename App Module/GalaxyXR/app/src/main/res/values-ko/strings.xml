@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_main" formatted="false">메인</string>
+    <string name="tab_settings" formatted="false">설정</string>
+    <string name="close" formatted="false">닫기</string>
+    <string name="back" formatted="false">뒤로가기</string>
+    <string name="stopped" formatted="false">준비됨</string>
+    <string name="stopped_hint" formatted="false">탭하여 시작하세요.</string>
+    <string name="starting" formatted="false">시작 중</string>
+    <string name="starting_hint" formatted="false">카메라를 시작하는 중…</string>
+    <string name="missing" formatted="false">PC를 찾을 수 없음</string>
+    <string name="missing_hint" formatted="false">PC에서 SpaceSync를 찾는 중…</string>
+    <string name="searching" formatted="false">검색 중</string>
+    <string name="searching_hint" formatted="false">방을 천천히 둘러보세요.</string>
+    <string name="searching_one_station" formatted="false">베이스스테이션이 하나만 발견되었습니다. 계속 둘러보세요.</string>
+    <string name="searching_bright_light" formatted="false">밝은 빛이 베이스스테이션을 가리고 있을 수 있습니다.</string>
+    <string name="searching_no_devices" formatted="false">컨트롤러나 트래커를 켜 주세요.</string>
+    <string name="checking" formatted="false">확인 중</string>
+    <string name="checking_hint" formatted="false">마지막 정렬을 확인하는 중입니다.</string>
+    <string name="aligned" formatted="false">정렬됨</string>
+    <string name="aligned_one" formatted="false">베이스스테이션 1개 보임</string>
+    <string name="aligned_many" formatted="false">베이스스테이션 {n}개 보임</string>
+    <string name="holding" formatted="false">유지 중</string>
+    <string name="holding_hint" formatted="false">보이는 베이스스테이션이 없습니다. 정렬은 유지됩니다.</string>
+    <string name="root" formatted="false">루트 권한 필요</string>
+    <string name="root_hint" formatted="false">KernelSU에서 루트 접근을 허용하세요.</string>
+    <string name="module" formatted="false">프로그램 없음</string>
+    <string name="module_hint" formatted="false">SpaceSync 앱을 다시 설치하세요.</string>
+    <string name="firmware" formatted="false">지원되지 않음</string>
+    <string name="firmware_hint" formatted="false">이 펌웨어는 아직 테스트되지 않았습니다.</string>
+    <string name="camera" formatted="false">카메라 오류</string>
+    <string name="camera_hint" formatted="false">카메라 서비스가 응답하지 않습니다.</string>
+    <string name="busy" formatted="false">카메라 사용 중</string>
+    <string name="busy_hint" formatted="false">카메라를 읽고 있는 다른 앱을 닫아 주세요.</string>
+    <string name="calibration" formatted="false">카메라 데이터 없음</string>
+    <string name="calibration_hint" formatted="false">이 헤드셋의 렌즈 데이터를 읽을 수 없습니다.</string>
+    <string name="version" formatted="false">업데이트 필요</string>
+    <string name="version_hint" formatted="false">앱과 PC의 SpaceSync 버전이 맞지 않습니다.</string>
+    <string name="hot" formatted="false">일시 중지됨</string>
+    <string name="hot_hint" formatted="false">헤드셋이 너무 뜨겁습니다.</string>
+    <string name="battery" formatted="false">일시 중지됨</string>
+    <string name="battery_hint" formatted="false">배터리가 15% 미만입니다.</string>
+    <string name="start" formatted="false">시작</string>
+    <string name="stop" formatted="false">중지</string>
+    <string name="retry" formatted="false">다시 시도</string>
+    <string name="check_again" formatted="false">다시 확인</string>
+    <string name="save_log" formatted="false">로그 저장</string>
+    <string name="log_saved" formatted="false">로그를 저장했습니다.</string>
+    <string name="realign" formatted="false">다시 정렬</string>
+    <string name="pc_connected" formatted="false">PC 연결됨</string>
+    <string name="pc_found" formatted="false">PC 발견됨</string>
+    <string name="pc_disconnected" formatted="false">연결 안 됨</string>
+    <string name="pc_choose" formatted="false">PC 선택</string>
+    <string name="pc_search_again" formatted="false">다시 검색</string>
+    <string name="pc_searching" formatted="false">PC를 검색하는 중…</string>
+    <string name="pc_none" formatted="false">PC를 찾을 수 없습니다. PC에서 SpaceSync가 실행 중인지 확인하세요.</string>
+    <string name="ip_enter" formatted="false">IP 주소 입력</string>
+    <string name="ip_label" formatted="false">PC의 IPv4 주소</string>
+    <string name="ip_invalid" formatted="false">192.168.1.20과 같은 올바른 IPv4 주소를 입력하세요.</string>
+    <string name="connect" formatted="false">연결</string>
+    <string name="pair" formatted="false">PC 페어링</string>
+    <string name="pair_question" formatted="false">PC에 표시된 코드와 같습니까?</string>
+    <string name="pair_allow" formatted="false">허용</string>
+    <string name="pair_decline" formatted="false">거부</string>
+    <string name="pair_declined" formatted="false">페어링을 거부했습니다.</string>
+    <string name="stations" formatted="false">베이스스테이션</string>
+    <string name="channel" formatted="false">채널 {n}</string>
+    <string name="visible" formatted="false">보임</string>
+    <string name="not_visible" formatted="false">보이지 않음</string>
+    <string name="auto_start" formatted="false">PC를 찾으면 자동으로 시작</string>
+    <string name="language" formatted="false">언어</string>
+    <string name="language_system" formatted="false">시스템</string>
+    <string name="cameras" formatted="false">카메라</string>
+    <string name="camera_running" formatted="false">실행 중</string>
+    <string name="camera_stopped" formatted="false">중지됨</string>
+    <string name="about" formatted="false">정보</string>
+    <string name="app_version" formatted="false">앱 버전</string>
+    <string name="headset" formatted="false">헤드셋</string>
+    <string name="firmware_label" formatted="false">펌웨어</string>
+    <string name="license" formatted="false">라이선스</string>
+    <string name="unknown" formatted="false">알 수 없음</string>
+    <string name="notification" formatted="false">SpaceSync가 트래킹 카메라를 읽고 있습니다</string>
+    <string name="log_failed" formatted="false">로그를 저장할 수 없습니다.</string>
+    <string name="notification_denied" formatted="false">카메라를 읽는 중인지 확인할 수 있도록 알림을 허용하세요.</string>
+    <string name="new_pc_found" formatted="false">새 PC 발견</string>
+    <string name="new_pc_hint" formatted="false">‘PC 선택’을 눌러 페어링하세요.</string>
+    <string name="no_pose_title" formatted="false">트래킹 대기 중</string>
+    <string name="no_pose_hint" formatted="false">SteamVR로 돌아가세요. 정렬은 자동으로 다시 시작됩니다.</string>
+</resources>

@@ -591,6 +591,7 @@ int main(int argc, char** argv)
     }
     try {
         LoadProfile(CalCtx);
+        LoadLightSync(CalCtx.lightSync);
     }
     catch (std::exception& ex) {
         lighthouse::Note(ex.what());

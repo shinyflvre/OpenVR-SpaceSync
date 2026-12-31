@@ -49,6 +49,13 @@ vr::EVRInitError ServerTrackedDeviceProvider::Init(vr::IVRDriverContext* pDriver
   	trackerFilter.translation.SetR(1.0e-5);
 	trackerFilter.translation.SetAdaptiveGain(4.0);
 
+	stationLock.log = [](const std::string& s)
+	{
+		const size_t from = (std::min)(s.find(':'), s.size());
+		const size_t to = (std::min)(s.find(" - "), s.size());
+		LOG("Light Sync stations%s", s.substr(from, to > from ? to - from : std::string::npos).c_str());
+	};
+
 	InjectHooks(pDriverContext);
 	server.Run();
 
@@ -57,12 +64,16 @@ vr::EVRInitError ServerTrackedDeviceProvider::Init(vr::IVRDriverContext* pDriver
 
 void ServerTrackedDeviceProvider::Cleanup()
 {
-	LOG("SpaceSync driver unloaded");
-	CloseLogFile();
-
 	TRACE("ServerTrackedDeviceProvider::Cleanup()");
 	server.Stop();
+	{
+		std::unique_ptr<camera::Source> retired;
+		std::lock_guard<std::mutex> lock(cameraSourceMutex);
+		retired = std::move(cameraSource);
+	}
 	DisableHooks();
+	LOG("SpaceSync driver unloaded");
+	CloseLogFile();
 	VR_CLEANUP_SERVER_DRIVER_CONTEXT();
 }
 
@@ -122,6 +133,16 @@ void ServerTrackedDeviceProvider::TransformReferencePose(uint32_t openVRID, vr::
 	if (!tf.enabled)
 		return;
 
+	universe::Frame place;
+	const vr::HmdQuaternion_t& own = pose.qRotation;
+	if (cameraMethod.load(std::memory_order_relaxed) && own.w * own.w + own.x * own.x + own.y * own.y + own.z * own.z > 0.25 && stationLock.basePlace(openVRID, place))
+	{
+		const universe::Frame world = universe::FrameMul(place, universe::FrameInv({ quaternionNormalize(own), vecFromArray(pose.vecPosition) }));
+		pose.qWorldFromDriverRotation = world.q;
+		for (int i = 0; i < 3; i++)
+			pose.vecWorldFromDriverTranslation[i] = world.t.v[i];
+	}
+
 	ApplyDeviceTransform(tf, pose);
 
 	if (hmdTracker.enabled.load(std::memory_order_acquire) && hmdTracker.followSlam && drift.valid)
@@ -172,6 +193,246 @@ void ServerTrackedDeviceProvider::RunFrame()
 		LOG("Base station poses: alignment changed, sent %u again (moved up to %.1f cm / %.2f deg), %u sends in total",
 			refreshed.sent, refreshed.movedM * 100.0, refreshed.turnedRad * 180.0 / POSE_PI, referenceSends);
 	}
+
+	if (seconds - cameraStationTime > 1.0)
+	{
+		cameraStationTime = seconds;
+		FeedCameraStations();
+	}
+}
+
+void ServerTrackedDeviceProvider::FeedCameraStations()
+{
+	std::lock_guard<std::mutex> lock(cameraSourceMutex);
+	if (!cameraSource)
+		return;
+
+	std::vector<std::pair<uint32_t, reference::Placement>> raw;
+	referencePoses.eachRaw([&raw](uint32_t id, const reference::Placement& placement) { raw.push_back({ id, placement }); });
+
+	std::vector<camera::Station> stations;
+	for (const auto& [id, placement] : raw)
+	{
+		vr::PropertyContainerHandle_t container = vr::VRProperties()->TrackedDeviceToPropertyContainer(id);
+		std::string serial = vr::VRProperties()->GetStringProperty(container, vr::Prop_SerialNumber_String);
+		std::string label = vr::VRProperties()->GetStringProperty(container, vr::Prop_ModeLabel_String);
+
+		camera::Station s;
+		s.id = camera::StationId(serial);
+		if (!serial.empty())
+		{
+			stationLock.baseSeen(id, serial, { placement.rotation, placement.position });
+			std::lock_guard<std::mutex> names(stationNameMutex);
+			stationNames[s.id] = serial;
+		}
+		int channel = 0;
+		if (!label.empty() && label.size() <= 2 && std::all_of(label.begin(), label.end(), [](char c) { return c >= '0' && c <= '9'; }))
+			channel = std::stoi(label);
+		s.channel = static_cast<uint8_t>(channel >= 1 && channel <= camera::maxStations ? channel : 0);
+		s.pose = camera::RelationOf(placement.rotation, placement.position);
+		stations.push_back(s);
+	}
+	cameraSource->stations(stations);
+}
+
+void ServerTrackedDeviceProvider::AdoptStations(const camera::StationLayout& layout)
+{
+	std::map<std::string, universe::Frame> places;
+	{
+		std::lock_guard<std::mutex> names(stationNameMutex);
+		for (const auto& [id, place] : layout.places)
+		{
+			auto it = stationNames.find(id);
+			if (it != stationNames.end())
+				places[it->second] = place;
+		}
+	}
+	stationLock.adopt(layout.active, places, layout.into);
+	if (layout.number != cameraLayout)
+	{
+		const universe::Frame change = universe::FrameMul(cameraInto, universe::FrameInv(layout.into));
+		cameraTarget = camera::Compose(cameraTarget, { change.q, change.t, 1.0 });
+		cameraShown = camera::Compose(cameraShown, { change.q, change.t, 1.0 });
+		cameraLayout = layout.number;
+	}
+	cameraInto = layout.into;
+}
+
+void ServerTrackedDeviceProvider::SetLightSync(const protocol::SetLightSync& cmd)
+{
+	otherAligner.store(GetModuleHandleW(L"driver_lhsync.dll") != nullptr || GetModuleHandleW(L"driver_questlhsync.dll") != nullptr);
+
+	std::unique_ptr<camera::Source> retired;
+	{
+		std::lock_guard<std::mutex> lock(cameraSourceMutex);
+		if (!cmd.listen)
+			retired = std::move(cameraSource);
+		else if (!cameraSource)
+		{
+			const std::string& log = universeProbe.path;
+			std::vector<std::filesystem::path> history = { log.substr(0, log.rfind('.')) + ".old.log", log };
+			auto source = std::make_unique<camera::Source>(cameraExchange, std::move(history));
+			std::string name(cmd.computerName, strnlen(cmd.computerName, sizeof cmd.computerName));
+			if (source->start(name))
+				cameraSource = std::move(source);
+		}
+
+		bool align = cameraSource && cmd.align && !otherAligner.load();
+		bool compare = cameraSource && cmd.compare && !align && !otherAligner.load();
+		if (align != cameraMethod.load())
+		{
+			protocol::SetHmdTracker off = {};
+			off.hmdID = vr::k_unTrackedDeviceIndex_Hmd;
+			off.trackerID = vr::k_unTrackedDeviceIndexInvalid;
+			off.offsetRotation = off.calibrationRotation = { 1, 0, 0, 0 };
+			SetHmdTracker(off);
+			cameraMethod.store(align);
+			cameraGeneration.fetch_add(1);
+			LOG("Light Sync: %s", align ? "the headset cameras align the lighthouse devices" : "off, devices follow the chosen method again");
+		}
+		cameraCompare.store(compare);
+		cameraExchange.wanted.store(align || compare);
+
+		if (cameraSource)
+		{
+			cameraSource->allowPairing(cmd.allowPairing);
+			cameraSource->wantCameras(align || compare);
+			cameraSource->useMemory(align);
+			if (cmd.command == protocol::LightSyncRealign)
+				cameraSource->realign();
+			else if (cmd.command == protocol::LightSyncForget)
+				cameraSource->forget();
+			else if (cmd.command == protocol::LightSyncConnect)
+				cameraSource->connectTo(std::string(cmd.address, strnlen(cmd.address, sizeof cmd.address)));
+		}
+	}
+}
+
+void ServerTrackedDeviceProvider::GetLightSyncStatus(protocol::LightSyncStatus& status)
+{
+	status = {};
+	status.otherAligner = otherAligner.load();
+	status.aligning = cameraMethod.load();
+	status.placed = cameraPlacedShared.load();
+	std::lock_guard<std::mutex> lock(cameraSourceMutex);
+	status.listening = cameraSource != nullptr;
+	if (cameraSource)
+		cameraSource->status(status);
+}
+
+void ServerTrackedDeviceProvider::ShowCameraAlignment()
+{
+	camera::Placement relation = camera::Inverse(cameraShown);
+	vr::HmdQuaternion_t yaw = quaternionProjectYaw(relation.rotation);
+	worldTilt = quaternionNormalize(relation.rotation * quaternionConjugate(yaw));
+	drift.estimator.valid = true;
+	drift.estimator.yaw = quaternionYawRad(yaw);
+	drift.estimator.translation = quaternionRotateVector(quaternionConjugate(worldTilt), relation.translation);
+	drift.rotation = relation.rotation;
+	drift.translation = relation.translation;
+	cameraSlamScale = relation.scale;
+	drift.valid = true;
+}
+
+void ServerTrackedDeviceProvider::CameraJump(const camera::WorldJump& jump)
+{
+	camera::HeadEvent e;
+	e.kind = camera::HeadEvent::Jump;
+	e.sample.epoch = ++cameraEpoch;
+	e.jump = camera::RelationOf(jump.change.rotation, jump.change.translation);
+	e.sigmaYaw = jump.sigmaYaw;
+	e.sigmaPlace = jump.sigmaPlace;
+	e.known = jump.known;
+	cameraExchange.head.push(e);
+	if (!jump.known)
+		return;
+	cameraTarget = camera::Compose(jump.change, cameraTarget);
+	cameraShown = camera::Compose(jump.change, cameraShown);
+}
+
+void ServerTrackedDeviceProvider::CameraPose(const camera::JumpWatch::Pose& pose)
+{
+	camera::HeadEvent e;
+	camera::Relation head = camera::RelationOf(pose.rotation, pose.position);
+	e.sample = { pose.time, cameraEpoch, head.rotation, head.translation };
+	cameraExchange.head.push(e);
+}
+
+void ServerTrackedDeviceProvider::CameraStep(double hmdTime, const vr::HmdQuaternion_t& rotation, const vr::HmdVector3d_t& position)
+{
+	uint32_t generation = cameraGeneration.load();
+	if (generation != cameraGenerationSeen)
+	{
+		cameraGenerationSeen = generation;
+		cameraPlaced = false;
+		cameraShown = cameraTarget = {};
+		cameraSlamScale = 1.0;
+		cameraPlacedShared.store(false);
+	}
+	if (!cameraExchange.wanted.load(std::memory_order_relaxed))
+	{
+		cameraWatch.reset();
+		return;
+	}
+
+	cameraWatch.push({ hmdTime, rotation, position }, [&](const camera::WorldJump& jump)
+	{
+		if (jump.known)
+			LOG("Light Sync: the headset moved its world by %.1f cm / %.1f deg, the alignment moves along",
+				vecNorm(vecSub(camera::Apply(jump.change, position), position)) * 100.0, quaternionYawDeg(jump.change.rotation));
+		else if (jump.gap > 0.0)
+			LOG("Light Sync: no headset position for %.1f s, the alignment is measured again", jump.gap);
+		else
+			LOG("Light Sync: the headset position jumped, the alignment is measured again");
+		CameraJump(jump);
+	}, [&](const camera::JumpWatch::Pose& pose) { CameraPose(pose); });
+
+	camera::Alignment update;
+	bool snap = false;
+	const bool measured = cameraExchange.alignment.take(update);
+	camera::StationLayout layout;
+	if (cameraExchange.layout.take(layout))
+		AdoptStations(layout);
+	if (measured && update.epoch == cameraEpoch && update.layout == cameraLayout)
+	{
+		cameraTarget = camera::PlacementOf(update.headsetFromLighthouse, update.scale);
+		snap = !cameraPlaced || update.immediate;
+		cameraPlaced = true;
+		cameraPlacedShared.store(true);
+	}
+
+	double dt = (std::min)(0.1, (std::max)(0.0, hmdTime - cameraTime));
+	cameraTime = hmdTime;
+	if (cameraPlaced)
+		cameraShown = snap ? cameraTarget : cameraGlide.step(cameraShown, cameraTarget, position, dt);
+
+	const bool compare = cameraCompare.load(std::memory_order_relaxed) && drift.valid;
+	camera::Placement tracker;
+	if (compare)
+	{
+		camera::Placement calibration = { hmdTracker.calibrationRotation, hmdTracker.calibrationTranslation, hmdTracker.calibrationScale };
+		tracker = camera::Compose(camera::Inverse({ drift.rotation, drift.translation, SlamToCorrectedScale() }), calibration);
+	}
+	if (cameraExchange.recording.load(std::memory_order_relaxed) && hmdTime - cameraPlacementTime > 0.03)
+	{
+		cameraPlacementTime = hmdTime;
+		cameraExchange.rawPlacements.push({ hmdTime, compare, cameraPlaced, tracker, cameraShown });
+	}
+
+	if (!cameraPlaced)
+		return;
+	if (cameraMethod.load(std::memory_order_relaxed))
+		ShowCameraAlignment();
+	else if (compare && hmdTime - cameraCompareTime > 5.0)
+	{
+		cameraCompareTime = hmdTime;
+		camera::Placement change = camera::Compose(cameraShown, camera::Inverse(tracker));
+		vr::HmdVector3d_t hand = vecAdd(position, quaternionRotateVector(quaternionProjectYaw(rotation), vr::HmdVector3d_t{ 0.0, -0.35, -0.45 }));
+		vr::HmdVector3d_t apart = vecSub(camera::Apply(change, hand), hand);
+		LOG("Light Sync check against the head tracker: %.1f cm at the hands (%.1f, %.1f, %.1f), turned %.2f deg, scale %.4f",
+			vecNorm(apart) * 100.0, apart.v[0] * 100.0, apart.v[1] * 100.0, apart.v[2] * 100.0,
+			vecNorm(quaternionToRotationVector(change.rotation)) * 180.0 / POSE_PI, change.scale);
+	}
 }
 
 void ServerTrackedDeviceProvider::SetHmdTracker(const protocol::SetHmdTracker& cmd)
@@ -180,7 +441,7 @@ void ServerTrackedDeviceProvider::SetHmdTracker(const protocol::SetHmdTracker& c
 	if (!cmd.enabled)
 		hmdTracker.enabled.store(false, std::memory_order_release);
 
-	if (!cmd.enabled && wasEnabled && hmdTracker.followSlam && hmdTracker.trackerID >= vr::k_unMaxTrackedDeviceCount && drift.valid)
+	if (!cmd.enabled && wasEnabled && hmdTracker.followSlam && hmdTracker.trackerID >= vr::k_unMaxTrackedDeviceCount && drift.valid && !cameraMethod.load())
 	{
 		noTrackerKeep.valid = true;
 		noTrackerKeep.calRotation = driftCalRotation;
@@ -311,7 +572,7 @@ void ServerTrackedDeviceProvider::SetHmdTracker(const protocol::SetHmdTracker& c
 			if (cmd.followSlamHmd && cmd.trackerID >= vr::k_unMaxTrackedDeviceCount)
 			{
 				bool running = wasEnabled && drift.valid;
-				bool sameAsKept = !wasEnabled && noTrackerKeep.valid && OffsetsEqual(cmd.calibrationRotation, cmd.calibrationTranslation, 1.0, noTrackerKeep.calRotation, noTrackerKeep.calTranslation, 1.0);
+				bool sameAsKept = !wasEnabled && noTrackerKeep.valid && !cameraMethod.load() && OffsetsEqual(cmd.calibrationRotation, cmd.calibrationTranslation, 1.0, noTrackerKeep.calRotation, noTrackerKeep.calTranslation, 1.0);
 				if (running)
 				{
 					LOG("Follow mode without head tracker: settings changed while running, alignment and carried-over recenters kept");
@@ -349,7 +610,14 @@ void ServerTrackedDeviceProvider::SetHmdTracker(const protocol::SetHmdTracker& c
 		{
 			double rot = cmd.calibrationLatencyValid ? (std::min)(0.12, (std::max)(0.0, cmd.calibrationLatencyRot)) : -1.0;
 			double pos = cmd.calibrationLatencyValid ? (std::min)(0.12, (std::max)(0.0, cmd.calibrationLatencyPos)) : -1.0;
-			if (rot != latencyTauRot.load() || pos != latencyTauPos.load())
+			double lead = cameraMethod.load() ? cameraExchange.headLead.load() : -1.0;
+			if (lead >= 0.0)
+			{
+				rot = pos = (std::min)(0.12, lead);
+				if (std::fabs(rot - latencyTauRot.load()) > 0.005)
+					LOG("Latency compensation with Light Sync: lighthouse delay measured with the headset cameras, %.0f ms", rot * 1000.0);
+			}
+			else if (rot != latencyTauRot.load() || pos != latencyTauPos.load())
 			{
 				if (cmd.calibrationLatencyValid)
 					LOG("Latency compensation without head tracker: lighthouse delay from calibration, rotation %.0f ms, position %.0f ms", rot * 1000.0, pos * 1000.0);
@@ -1175,7 +1443,24 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 		if (openVRID == hmdTracker.hmdID && universeProbe.takeSummary(sum, probeSeconds))
 			LOG("Universe probe (last minute): base station updates %u, base moves %u, device frame changes %u (universe jumps %u, reference switches %u of which inconsistent %u, unmatched %u), capture windows %u",
 				sum.baseUpdates, sum.baseChanges, sum.frameChanges, sum.frameJumps, sum.referenceSwitches, sum.inconsistentSwitches, sum.unmatched, sum.events);
+		if (openVRID != hmdTracker.hmdID && cameraExchange.recording.load(std::memory_order_relaxed) && cameraExchange.wanted.load(std::memory_order_relaxed)
+			&& pose.poseIsValid && pose.deviceIsConnected && pose.result == vr::TrackingResult_Running_OK && probeSeconds - rawDeviceTime[openVRID] > 0.009)
+		{
+			rawDeviceTime[openVRID] = probeSeconds;
+			camera::RawDevice d;
+			d.id = openVRID;
+			d.time = probeSeconds + pose.poseTimeOffset;
+			d.frameRotation = pose.qWorldFromDriverRotation;
+			d.frameShift = vecFromArray(pose.vecWorldFromDriverTranslation);
+			d.rotation = pose.qRotation;
+			d.position = vecFromArray(pose.vecPosition);
+			d.velocity = vecFromArray(pose.vecVelocity);
+			d.turnRate = vecFromArray(pose.vecAngularVelocity);
+			cameraExchange.rawDevices.push(d);
+		}
 		universeLock.apply(openVRID, pose, probeSeconds, hmdTracker.hmdID);
+		if (cameraMethod.load(std::memory_order_relaxed))
+			stationLock.apply(openVRID, pose, probeSeconds, hmdTracker.hmdID);
 	}
 
 	const bool overrideEnabled = hmdTracker.enabled.load(std::memory_order_acquire);
@@ -1196,6 +1481,19 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 	{
 		const universe::Frame arrivedFrame = { quaternionNormalize(pose.qWorldFromDriverRotation), vecFromArray(pose.vecWorldFromDriverTranslation) };
 		const vr::HmdVector3d_t arrivedPosition = vecFromArray(pose.vecPosition);
+
+		if (cameraExchange.wanted.load(std::memory_order_relaxed) && pose.poseIsValid && pose.deviceIsConnected && pose.result == vr::TrackingResult_Running_OK)
+		{
+			LARGE_INTEGER now;
+			QueryPerformanceCounter(&now);
+			double seconds = QpcSeconds(now);
+			if (seconds - cameraDeviceTime[openVRID] > 0.05)
+			{
+				cameraDeviceTime[openVRID] = seconds;
+				vr::HmdVector3d_t world = vecAdd(quaternionRotateVector(arrivedFrame.q, arrivedPosition), arrivedFrame.t);
+				cameraExchange.devices.push({ openVRID, seconds + pose.poseTimeOffset, { world.v[0], world.v[1], world.v[2] } });
+			}
+		}
 
 		if (followSlam && openVRID != hmdTracker.trackerID && openVRID != hmdTracker.hmdID)
 			CompensateLatency(openVRID, pose);
@@ -1298,9 +1596,15 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 					// Before the pose enters the clock series, a step there reads as a velocity spike.
 					double jumpYaw = 0.0;
 					vr::HmdVector3d_t jumpTranslation = { 0, 0, 0 };
-					if (freshPose && DetectHmdKinematicJump(pose, rawRotation, rawPosition, hmdTime))
+					const bool kinematicJump = freshPose && DetectHmdKinematicJump(pose, rawRotation, rawPosition, hmdTime);
+					const bool frameJump = DetectHmdFrameJump(pose, jumpYaw, jumpTranslation);
+					if (kinematicJump)
 						lastHmdJumpTime = nowSeconds;
-					if (DetectHmdFrameJump(pose, jumpYaw, jumpTranslation))
+					if (frameJump && cameraExchange.wanted.load(std::memory_order_relaxed))
+						cameraWatch.shift({ quaternionFromYaw(jumpYaw), jumpTranslation, 1.0 },
+							[&](const camera::WorldJump& jump) { CameraJump(jump); },
+							[&](const camera::JumpWatch::Pose& last) { CameraPose(last); });
+					if (frameJump)
 					{
 						lastHmdJumpTime = nowSeconds;
 						clock.noteHmdDiscontinuity();
@@ -1321,7 +1625,9 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 							stayAligner.externalShift(hmdTime, stay::Frame{ jumpYaw, jumpTranslation });
 					}
 
-					if (freshPose && hmdTracker.trackerID >= vr::k_unMaxTrackedDeviceCount)
+					if (freshPose)
+						CameraStep(hmdTime, rawRotation, vecFromArray(rawPosition));
+					if (freshPose && hmdTracker.trackerID >= vr::k_unMaxTrackedDeviceCount && !cameraMethod.load(std::memory_order_relaxed))
 						StayAlignedStep(nowSeconds, hmdTime, rawRotation, rawPosition);
 
 					clock.addHmdPose(hmdTime, rawRotation, vecFromArray(rawPosition));

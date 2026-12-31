@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">SpaceSync</string>
+    <string name="language_en" translatable="false">English</string>
+    <string name="language_ja" translatable="false">日本語</string>
+    <string name="language_zh" translatable="false">中文</string>
+    <string name="language_ko" translatable="false">한국어</string>
+    <string name="tab_main" formatted="false">Main</string>
+    <string name="tab_settings" formatted="false">Settings</string>
+    <string name="close" formatted="false">Close</string>
+    <string name="back" formatted="false">Back</string>
+    <string name="stopped" formatted="false">Ready</string>
+    <string name="stopped_hint" formatted="false">Tap to start.</string>
+    <string name="starting" formatted="false">Starting</string>
+    <string name="starting_hint" formatted="false">Starting cameras…</string>
+    <string name="missing" formatted="false">No PC found</string>
+    <string name="missing_hint" formatted="false">Looking for SpaceSync on your PC…</string>
+    <string name="searching" formatted="false">Searching</string>
+    <string name="searching_hint" formatted="false">Look around the room slowly.</string>
+    <string name="searching_one_station" formatted="false">Only one base station found. Keep looking around.</string>
+    <string name="searching_bright_light" formatted="false">A bright light may be hiding a base station.</string>
+    <string name="searching_no_devices" formatted="false">Turn on a controller or tracker.</string>
+    <string name="checking" formatted="false">Checking</string>
+    <string name="checking_hint" formatted="false">Checking the last alignment.</string>
+    <string name="aligned" formatted="false">Aligned</string>
+    <string name="aligned_one" formatted="false">1 base station visible</string>
+    <string name="aligned_many" formatted="false">{n} base stations visible</string>
+    <string name="holding" formatted="false">Holding</string>
+    <string name="holding_hint" formatted="false">No base station in view. Alignment kept.</string>
+    <string name="root" formatted="false">Root required</string>
+    <string name="root_hint" formatted="false">Allow root access in KernelSU.</string>
+    <string name="module" formatted="false">Program missing</string>
+    <string name="module_hint" formatted="false">Install the SpaceSync app again.</string>
+    <string name="firmware" formatted="false">Unsupported</string>
+    <string name="firmware_hint" formatted="false">This firmware has not been tested yet.</string>
+    <string name="camera" formatted="false">Camera error</string>
+    <string name="camera_hint" formatted="false">Camera service is not responding.</string>
+    <string name="busy" formatted="false">Cameras in use</string>
+    <string name="busy_hint" formatted="false">Close the other app that reads the cameras.</string>
+    <string name="calibration" formatted="false">Camera data missing</string>
+    <string name="calibration_hint" formatted="false">The lens data of this headset could not be read.</string>
+    <string name="version" formatted="false">Update required</string>
+    <string name="version_hint" formatted="false">The app and SpaceSync on your PC do not match.</string>
+    <string name="hot" formatted="false">Paused</string>
+    <string name="hot_hint" formatted="false">The headset is too hot.</string>
+    <string name="battery" formatted="false">Paused</string>
+    <string name="battery_hint" formatted="false">The battery is below 15%.</string>
+    <string name="start" formatted="false">Start</string>
+    <string name="stop" formatted="false">Stop</string>
+    <string name="retry" formatted="false">Retry</string>
+    <string name="check_again" formatted="false">Check again</string>
+    <string name="save_log" formatted="false">Save log</string>
+    <string name="log_saved" formatted="false">Log saved.</string>
+    <string name="realign" formatted="false">Realign</string>
+    <string name="pc_connected" formatted="false">PC connected</string>
+    <string name="pc_found" formatted="false">PC found</string>
+    <string name="pc_disconnected" formatted="false">Disconnected</string>
+    <string name="pc_choose" formatted="false">Choose PC</string>
+    <string name="pc_search_again" formatted="false">Search again</string>
+    <string name="pc_searching" formatted="false">Searching for PCs…</string>
+    <string name="pc_none" formatted="false">No PCs found. Check that SpaceSync is running on your PC.</string>
+    <string name="ip_enter" formatted="false">Enter IP address</string>
+    <string name="ip_label" formatted="false">PC IPv4 address</string>
+    <string name="ip_invalid" formatted="false">Enter a valid IPv4 address, such as 192.168.1.20.</string>
+    <string name="connect" formatted="false">Connect</string>
+    <string name="pair" formatted="false">Pair PC</string>
+    <string name="pair_question" formatted="false">Is this the code on your PC?</string>
+    <string name="pair_allow" formatted="false">Allow</string>
+    <string name="pair_decline" formatted="false">Decline</string>
+    <string name="pair_declined" formatted="false">Pairing declined.</string>
+    <string name="stations" formatted="false">Base stations</string>
+    <string name="channel" formatted="false">Channel {n}</string>
+    <string name="visible" formatted="false">Visible</string>
+    <string name="not_visible" formatted="false">Not visible</string>
+    <string name="auto_start" formatted="false">Start automatically when a PC is found</string>
+    <string name="language" formatted="false">Language</string>
+    <string name="language_system" formatted="false">System</string>
+    <string name="cameras" formatted="false">Cameras</string>
+    <string name="camera_running" formatted="false">Running</string>
+    <string name="camera_stopped" formatted="false">Stopped</string>
+    <string name="about" formatted="false">About</string>
+    <string name="app_version" formatted="false">App version</string>
+    <string name="headset" formatted="false">Headset</string>
+    <string name="firmware_label" formatted="false">Firmware</string>
+    <string name="license" formatted="false">License</string>
+    <string name="unknown" formatted="false">Unknown</string>
+    <string name="notification" formatted="false">SpaceSync is reading the tracking cameras</string>
+    <string name="log_failed" formatted="false">The log could not be saved.</string>
+    <string name="notification_denied" formatted="false">Allow notifications to see when the cameras are being read.</string>
+    <string name="new_pc_found" formatted="false">New PC found</string>
+    <string name="new_pc_hint" formatted="false">Tap Choose PC to pair it.</string>
+    <string name="no_pose_title" formatted="false">Waiting for tracking</string>
+    <string name="no_pose_hint" formatted="false">Return to SteamVR. Alignment resumes automatically.</string>
+</resources>

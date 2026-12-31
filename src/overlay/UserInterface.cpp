@@ -92,6 +92,84 @@ namespace
 		}
 		ImGui::Dummy(ImVec2(x - p.x, maxH));
 	}
+
+	struct LightText
+	{
+		const char* title;
+		const char* headline;
+		std::string detail;
+		unsigned color;
+		bool good;
+	};
+
+	LightText DescribeLightSync()
+	{
+		const LightSync& light = CalCtx.lightSync;
+		const auto& st = light.status;
+
+		if (DriverHasOtherVersion())
+			return { "Stopped", "Driver and app have different versions", "Restart SteamVR. If that does not help, reinstall SpaceSync", P.danger, false };
+		if (!DriverConnected())
+			return { "Stopped", "SpaceSync driver not loaded", "Restart SteamVR and enable the SpaceSync add-on", P.danger, false };
+		if (st.otherAligner)
+			return { "Stopped", "Another alignment program is loaded", "Turn off LHSync in the SteamVR add-ons, then restart SteamVR", P.danger, false };
+		if (st.failed || light.stalled)
+			return { "Stopped", "Light Sync stopped because of an error", "Restart SteamVR. The driver log shows the reason", P.danger, false };
+		if (!light.known || !st.listening)
+			return { "Starting", "Starting Light Sync", "", P.textMuted, false };
+
+		switch (st.link)
+		{
+		case LightSync::VersionMismatch:
+			return { "Stopped", "The app on the headset has a different version", "Update SpaceSync on the PC and the app on the headset", P.danger, false };
+		case LightSync::Connecting:
+			return { "Connecting", "Connecting to your headset", st.name, P.textMuted, false };
+		case LightSync::Pairing:
+			return { "Connecting", "Compare the code and confirm it on your headset", st.name, P.yellow, false };
+		case LightSync::Connected:
+			break;
+		default:
+			if (light.active)
+				return { "Holding", "Connection to the headset lost", "The last alignment is kept until the headset is back", P.yellow, false };
+			if (!light.paired && st.found > 1)
+				return { "Connecting", "Several headsets found", "Choose yours", P.yellow, false };
+			return { "Connecting", "Waiting for your headset", "Open the SpaceSync app on the headset and press Start", P.textMuted, false };
+		}
+
+		if (light.compare)
+			return { "Comparing", "Comparing only, nothing is moved", "The driver log shows the difference", P.link, false };
+		if (!light.active)
+			return { "Connected", "Headset connected, not in use", "Pick Light Sync Driven to use it", P.textMuted, false };
+		if (st.cameraState == LightSync::CamerasBlocked)
+			return { "Stopped", "The headset cameras are not available", "The SpaceSync app on the headset shows the reason", P.danger, false };
+		if (st.cameraState != LightSync::CamerasRunning)
+			return { "Starting", "Starting the headset cameras", "", P.textMuted, false };
+		if (st.hint == LightSync::NoPose)
+			return { "Waiting", "Waiting for the headset", "It continues on its own once you are back in SteamVR", P.textMuted, false };
+		if (st.state == LightSync::Holding)
+			return { "Holding", "Light Sync active", "No base station in sight, the last alignment is kept", P.green, true };
+		if (st.state == LightSync::Aligned)
+		{
+			char line[96];
+			std::snprintf(line, sizeof line, loc::tr("Estimated accuracy %.1f cm"), st.sigmaHandM * 100.0f);
+			return { "Aligned", "Light Sync active", line, P.green, true };
+		}
+
+		const char* title = st.state == LightSync::Checking ? "Checking" : "Searching";
+		switch (st.hint)
+		{
+		case LightSync::OneStation:
+			return { title, "Only one base station seen", "Look towards another one", P.yellow, false };
+		case LightSync::BrightLight:
+			return { title, "Looking for your base stations", "A bright light may cover a base station", P.yellow, false };
+		case LightSync::NoDevices:
+			return { title, "Turn on a controller or tracker", "SteamVR needs one to know where your base stations are", P.yellow, false };
+		case LightSync::StationsDisagree:
+			return { title, "Your base stations do not fit together", "Redo SteamVR Room Setup", P.yellow, false };
+		default:
+			return { title, "Looking for your base stations", "Look around the room slowly", P.textMuted, false };
+		}
+	}
 }
 
 // -----------------------------------------------------------------------------------------
@@ -157,7 +235,15 @@ UserInterface::Status UserInterface::BuildStatus(const VRState& state) const
 			s.tracker = &device;
 	}
 
-	if (vr::VRSystem() && !DriverConnected())
+	if (CalCtx.lightSync.active || (vr::VRSystem() && DriverHasOtherVersion()))
+	{
+		LightText text = DescribeLightSync();
+		s.headline = text.headline;
+		s.detail = text.detail;
+		s.color = text.color;
+		s.ok = text.good;
+	}
+	else if (vr::VRSystem() && !DriverConnected())
 	{
 		s.headline = "SpaceSync driver not loaded";
 		s.detail = "Restart SteamVR and enable the SpaceSync add-on";
@@ -242,6 +328,12 @@ UserInterface::WindowAction UserInterface::Render(bool runningInOverlay)
 	VRState state;
 	CollectDevices(state);
 	Status status = BuildStatus(state);
+	if (CalCtx.lightSync.active && editView_)
+	{
+		LoadProfile(CalCtx);
+		CalCtx.state = CalibrationState::None;
+		editView_ = false;
+	}
 
 	ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 	ImGui::SetNextWindowSize(io.DisplaySize);
@@ -490,7 +582,8 @@ static std::vector<std::string> BreakLines(ImFont* font, float designSize, const
 		const int n = std::max(1, ImTextCharFromUtf8(&c, p, nullptr));
 		const bool ideograph = c >= 0x2E80 && !(c >= 0xAC00 && c <= 0xD7AF);
 		const bool sticks = c == 0x3001 || c == 0x3002 || c == 0x30FC || c == 0xFF0C || c == 0xFF01 || c == 0xFF09 || c == 0x300D;
-		const bool afterBreak = !pieces.empty() && (pieces.back().back() == ' ' || (unsigned char)pieces.back()[0] >= 0xE2);
+		const unsigned char lead = pieces.empty() ? 0 : (unsigned char)pieces.back()[0];
+		const bool afterBreak = !pieces.empty() && (pieces.back().back() == ' ' || (lead >= 0xE2 && !(lead >= 0xEA && lead <= 0xED)));
 		if (pieces.empty() || (!sticks && (ideograph || afterBreak)))
 			pieces.emplace_back();
 		pieces.back().append(p, n);
@@ -511,7 +604,8 @@ static std::vector<std::string> BreakLines(ImFont* font, float designSize, const
 void UserInterface::RenderCalibration(const Status& status)
 {
 	ImDrawList* dl = ImGui::GetWindowDrawList();
-	const bool calibrated = CalCtx.validProfile;
+	LightSync& light = CalCtx.lightSync;
+	const bool calibrated = light.active ? status.ok : CalCtx.validProfile;
 	const float W = ImGui::GetIO().DisplaySize.x;
 	// 400px circle, shrunk if the content area is smaller.
 	const float buttonH = TextSize(F.medium, 13.0f, "X").y + px(18.0f);
@@ -526,7 +620,7 @@ void UserInterface::RenderCalibration(const Status& status)
 	ImGui::SetCursorScreenPos(ImVec2(c.x - d * 0.5f, c.y - d * 0.5f));
 	ImGui::InvisibleButton("##circle", ImVec2(d, d));
 	bool hovered = false;
-	if (vrReady && ImGui::IsItemHovered())
+	if (vrReady && !light.active && ImGui::IsItemHovered())
 	{
 		ImVec2 m = ImGui::GetIO().MousePos;
 		float dx = m.x - c.x, dy = m.y - c.y;
@@ -534,7 +628,7 @@ void UserInterface::RenderCalibration(const Status& status)
 		if (hovered)
 			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 	}
-	if (hovered && ImGui::IsItemClicked() && vrReady && CalCtx.state == CalibrationState::None && !wizardOpen_)
+	if (hovered && ImGui::IsItemClicked() && CalCtx.state == CalibrationState::None && !wizardOpen_)
 	{
 		StartCalibration();
 		wizardOpen_ = true;
@@ -579,10 +673,11 @@ void UserInterface::RenderCalibration(const Status& status)
 
 	DrawIcon(dl, calibrated ? Icon::Check : Icon::Ring, ImVec2(c.x, y + px(14.0f)), 26.0f, Col(calibrated ? P.green : P.link), 2.2f);
 	y += px(28.0f + 14.0f);
-	DrawTextCentered(dl, F.semibold, 19.0f, ImVec2(c.x, y + px(9.5f)), P.textBright, calibrated ? "Calibrated" : "Calibrate");
+	DrawTextCentered(dl, F.semibold, 19.0f, ImVec2(c.x, y + px(9.5f)), P.textBright,
+		light.active ? DescribeLightSync().title : (calibrated ? "Calibrated" : "Calibrate"));
 	y += px(19.0f + 6.0f);
 	DrawTextCentered(dl, F.regular, 12.5f, ImVec2(c.x, y + px(6.25f)), P.textMuted,
-		!vrReady ? "Start SteamVR to calibrate" : (calibrated ? "Click to calibrate again" : "Click to start"));
+		light.active ? "Aligns by itself" : (!vrReady ? "Start SteamVR to calibrate" : (calibrated ? "Click to calibrate again" : "Click to start")));
 	y += px(12.5f + 20.0f);
 	dl->AddRectFilled(ImVec2(c.x - px(75.0f), y), ImVec2(c.x + px(75.0f), y + 1.0f), Col(P.border));
 	y += 1.0f + px(16.0f);
@@ -604,6 +699,18 @@ void UserInterface::RenderCalibration(const Status& status)
 
 	// Buttons below the circle
 	ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + d * 0.5f + px(28.0f)));
+	if (light.active)
+	{
+		const float offW = TextSize(F.medium, 13.0f, "Turn off Light Sync").x + px(36.0f);
+		ImGui::SetCursorScreenPos(ImVec2(c.x - offW * 0.5f, ImGui::GetCursorScreenPos().y));
+		if (Button("Turn off Light Sync"))
+		{
+			light.turnOff();
+			ApplySoon();
+		}
+		VSpace(16.0f);
+		return;
+	}
 	ButtonOpts edit;
 	edit.enabled = calibrated;
 	ButtonOpts remove;
@@ -1276,7 +1383,15 @@ void UserInterface::RenderSmoothing()
 		"100% removes the delay, 0% turns the prediction off. Lower it if devices overshoot when you stop quickly.");
 	VSpace(12.0f);
 	changed |= SliderRow("Strength", "", &CalCtx.latencyCompensation, 0.0, 100.0, "%.0f %%", maxW, 90.0f, 76.0f);
-	if (CalCtx.noHeadTracker && CalCtx.validProfile && !CalCtx.calibrationLatencyValid)
+	if (CalCtx.lightSync.active)
+	{
+		if (!CalCtx.calibrationLatencyValid)
+		{
+			VSpace(8.0f);
+			TextWrapped(F.regular, 12.5f, P.textDim, maxW, "With Light Sync the headset cameras measure the delay while you play. The prediction starts on its own once that is done.");
+		}
+	}
+	else if (CalCtx.noHeadTracker && CalCtx.validProfile && !CalCtx.calibrationLatencyValid)
 	{
 		VSpace(8.0f);
 		TextWrapped(F.regular, 12.5f, P.textDim, maxW, "Not active yet without a head tracker. Calibrate once so SpaceSync can measure the delay.");
@@ -1303,6 +1418,93 @@ void UserInterface::RenderSmoothing()
 	}
 }
 
+void UserInterface::RenderLightSync(float designWidth)
+{
+	LightSync& light = CalCtx.lightSync;
+	const auto& st = light.status;
+	const LightText text = DescribeLightSync();
+	const bool pairing = light.known && st.link == LightSync::Pairing && st.code[0];
+	const bool choose = light.known && !light.paired && st.link == LightSync::Searching && st.found > 1;
+
+	VSpace(12.0f);
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	const ImVec2 p = ImGui::GetCursorScreenPos();
+	const float left = ImGui::GetCursorPosX();
+	const float pad = px(16.0f);
+	const float headH = TextSize(F.semibold, 13.0f, text.headline).y;
+	const float detailH = TextSize(F.regular, 12.0f, "X").y;
+	const float buttonH = TextSize(F.medium, 12.0f, "X").y + 2.0f * px(7.0f);
+	const float h = 2.0f * px(13.0f) + std::max(headH + px(4.0f) + detailH, buttonH);
+	const ImVec2 q(p.x + px(designWidth), p.y + h);
+	dl->AddRectFilled(p, q, Col(P.inputBg), px(5.0f));
+	dl->AddRect(p, q, Col(P.borderStrong), px(5.0f));
+
+	const float textY = p.y + (h - headH - px(4.0f) - detailH) * 0.5f;
+	dl->AddCircleFilled(ImVec2(p.x + pad + px(4.0f), textY + headH * 0.5f), px(4.0f), Col(text.color), 16);
+	const float textX = p.x + pad + px(20.0f);
+	DrawText(dl, F.semibold, 13.0f, ImVec2(textX, textY), P.textStrong, text.headline);
+	DrawText(dl, F.regular, 12.0f, ImVec2(textX, textY + headH + px(4.0f)), P.textMuted, text.detail.c_str());
+
+	struct Item { const char* label; bool shown; };
+	const Item items[] = {
+		{ "Turn off", light.active },
+		{ "Cancel", !light.active && !light.paired },
+		{ "Forget headset", light.paired },
+	};
+	ButtonOpts small;
+	small.fontSize = 12.0f;
+	small.padX = 12.0f;
+	small.padY = 7.0f;
+	float x = q.x - pad;
+	int clicked = -1;
+	for (int i = 2; i >= 0; i--)
+	{
+		if (!items[i].shown)
+			continue;
+		x -= TextSize(F.medium, 12.0f, items[i].label).x + 2.0f * px(small.padX);
+		ImGui::SetCursorScreenPos(ImVec2(x, p.y + (h - buttonH) * 0.5f));
+		if (Button(items[i].label, small))
+			clicked = i;
+		x -= px(8.0f);
+	}
+	if (pairing)
+	{
+		char code[16];
+		std::snprintf(code, sizeof code, "%.3s %.3s", st.code, st.code + 3);
+		const ImVec2 size = TextSize(F.monoMedium, 22.0f, code);
+		DrawText(dl, F.monoMedium, 22.0f, ImVec2(x - px(12.0f) - size.x, p.y + (h - size.y) * 0.5f), P.textBright, code);
+	}
+	ImGui::SetCursorScreenPos(p);
+	ImGui::Dummy(ImVec2(q.x - p.x, h));
+
+	if (choose)
+	{
+		VSpace(8.0f);
+		ImGui::SetCursorPosX(left);
+		for (uint32_t i = 0; i < st.found && i < protocol::MaxLightSyncHeadsets; i++)
+		{
+			const auto& found = st.headsets[i];
+			char label[64];
+			std::snprintf(label, sizeof label, "%s (%s)", found.name, found.address);
+			if (i)
+				ImGui::SameLine(0.0f, px(8.0f));
+			if (Button(label, small))
+			{
+				light.address = found.address;
+				light.command = protocol::LightSyncConnect;
+				ApplySoon();
+			}
+		}
+	}
+
+	if (clicked == 0 || clicked == 1)
+		light.turnOff();
+	else if (clicked == 2)
+		light.forget();
+	if (clicked >= 0)
+		ApplySoon();
+}
+
 void UserInterface::RenderSettings()
 {
 	Text(F.regular, 13.0f, P.yellow, "NOTE: Most settings below require re-calibration to be applied");
@@ -1310,7 +1512,8 @@ void UserInterface::RenderSettings()
 
 	const float fullW = PageDesignWidth();
 	const float colW = (fullW - 40.0f) * 0.5f;
-	const float cardW = (fullW - 2.0f * 12.0f) / 3.0f;
+	const float cardW = (fullW - 12.0f) * 0.5f;
+	LightSync& light = CalCtx.lightSync;
 
 	SectionHeader("Tracking Method", fullW);
 	VSpace(12.0f);
@@ -1330,9 +1533,14 @@ void UserInterface::RenderSettings()
 		};
 
 		auto methodCard = [&](float cardW, float h, const char* label, const char* tag, unsigned tagColor,
-			const char* hint, const char* req, bool active) -> bool
+			const char* hint, const char* req, bool active, bool enabled = true) -> bool
 		{
 			const float innerW = cardW - padX * 2.0f;
+			if (!enabled)
+			{
+				tag = "Using Light Sync";
+				tagColor = P.textMuted;
+			}
 
 			ImVec2 labelSize = TextSize(F.semibold, 13.5f, label);
 			ImVec2 tagSize = TextSize(F.semibold, 11.0f, tag);
@@ -1344,8 +1552,9 @@ void UserInterface::RenderSettings()
 			ImGui::PushID(label);
 			ImGui::InvisibleButton("##method", ImVec2(px(cardW), h));
 			ImGui::PopID();
-			HoverHand();
-			const bool clicked = ImGui::IsItemClicked();
+			if (enabled)
+				HoverHand();
+			const bool clicked = enabled && ImGui::IsItemClicked();
 
 			ImVec2 p1(p.x + px(cardW), p.y + h);
 			dl->AddRectFilled(p, p1, Col(active ? P.cardActive : P.inputBg), px(5.0f));
@@ -1359,7 +1568,7 @@ void UserInterface::RenderSettings()
 				dl->AddCircleFilled(c, px(dotD) * 0.5f - px(3.0f), Col(P.cardActive));
 
 			float tx = p.x + px(padX + dotD + gap);
-			DrawText(dl, F.semibold, 13.5f, ImVec2(tx, cy - labelSize.y * 0.5f), P.textStrong, label);
+			DrawText(dl, F.semibold, 13.5f, ImVec2(tx, cy - labelSize.y * 0.5f), enabled ? P.textStrong : P.textDisabled, label);
 
 			float bx = tx + labelSize.x + px(gap);
 			ImVec2 b0(bx, cy - tagSize.y * 0.5f - px(2.0f));
@@ -1369,9 +1578,9 @@ void UserInterface::RenderSettings()
 
 			float ty = p.y + px(padY) + headH + px(9.0f);
 			ImGui::SetCursorScreenPos(ImVec2(p.x + px(padX), ty));
-			TextWrapped(F.regular, 12.0f, P.textMuted, innerW, hint);
+			TextWrapped(F.regular, 12.0f, enabled ? P.textMuted : P.textDisabled, innerW, hint);
 			ImGui::SetCursorScreenPos(ImVec2(p.x + px(padX), ty + hintSize.y + px(7.0f)));
-			TextWrapped(F.regular, 12.0f, P.textDim, innerW, req);
+			TextWrapped(F.regular, 12.0f, enabled ? P.textDim : P.textDisabled, innerW, req);
 
 			ImGui::SetCursorScreenPos(ImVec2(p.x, p1.y));
 			return clicked;
@@ -1385,26 +1594,40 @@ void UserInterface::RenderSettings()
 		const char* hintNoTracker = "The headset owns the tracking space and your lighthouse devices follow it, but there is no running alignment. You calibrate once by holding a controller or a tracker against your head, then put it back.";
 		const char* reqTracker = "Requires a tracker on top of your head.";
 		const char* reqNone = "No permanent tracker needed. Drifts over time.";
+		const char* hintLight = "The cameras of your headset watch your base stations and keep your lighthouse devices lined up. No tracker on your head and no calibration.";
+		const char* reqLight = "Requires the SpaceSync app on your headset. For now only for a rooted Galaxy XR.";
 
 		const float cardH = std::max(cardHeight(cardW, "HMD Driven", hintHmd, reqTracker),
-			std::max(cardHeight(cardW, "Lighthouse Driven", hintLighthouse, reqTracker),
-				cardHeight(cardW, "HMD Driven + No Tracker", hintNoTracker, reqNone)));
+			cardHeight(cardW, "Lighthouse Driven", hintLighthouse, reqTracker));
+		const float cardH2 = std::max(cardHeight(cardW, "HMD Driven + No Tracker", hintNoTracker, reqNone),
+			cardHeight(cardW, "Light Sync Driven", hintLight, reqLight));
 
-		const bool isHmd = CalCtx.followSlamHmd && !CalCtx.noHeadTracker;
-		const bool isNoTracker = CalCtx.followSlamHmd && CalCtx.noHeadTracker;
+		const bool others = !light.active;
+		const bool isHmd = others && CalCtx.followSlamHmd && !CalCtx.noHeadTracker;
+		const bool isNoTracker = others && CalCtx.followSlamHmd && CalCtx.noHeadTracker;
 
 		bool pickHmd = methodCard(cardW, cardH, "HMD Driven", "Highly Recommended", P.green,
-			hintHmd, reqTracker, isHmd);
+			hintHmd, reqTracker, isHmd, others);
 
 		ImGui::SetCursorPos(ImVec2(cardsX + px(cardW + 12.0f), rowY));
 		bool pickLighthouse = methodCard(cardW, cardH, "Lighthouse Driven", "Recommended", P.yellow,
-			hintLighthouse, reqTracker, !CalCtx.followSlamHmd);
+			hintLighthouse, reqTracker, others && !CalCtx.followSlamHmd, others);
 
-		ImGui::SetCursorPos(ImVec2(cardsX + 2.0f * px(cardW + 12.0f), rowY));
-		bool pickNoTracker = methodCard(cardW, cardH, "HMD Driven + No Tracker", "Not Recommended", P.danger,
-			hintNoTracker, reqNone, isNoTracker);
+		const float rowY2 = rowY + cardH + px(12.0f);
+		ImGui::SetCursorPos(ImVec2(cardsX, rowY2));
+		bool pickNoTracker = methodCard(cardW, cardH2, "HMD Driven + No Tracker", "Not Recommended", P.danger,
+			hintNoTracker, reqNone, isNoTracker, others);
 
-		ImGui::SetCursorPos(ImVec2(cardsX, rowY + cardH));
+		ImGui::SetCursorPos(ImVec2(cardsX + px(cardW + 12.0f), rowY2));
+		if (methodCard(cardW, cardH2, "Light Sync Driven", "Beta", P.link, hintLight, reqLight, light.active) && !light.active)
+		{
+			light.turnOn();
+			ApplySoon();
+		}
+
+		ImGui::SetCursorPos(ImVec2(cardsX, rowY2 + cardH2));
+		if (light.enabled || light.active)
+			RenderLightSync(fullW);
 
 		if ((pickHmd && !isHmd) || (pickNoTracker && !isNoTracker) || (pickLighthouse && CalCtx.followSlamHmd))
 		{
@@ -1446,7 +1669,9 @@ void UserInterface::RenderSettings()
 	{
 		const auto& st = CalCtx.driverStatus;
 		VSpace(6.0f);
-		if (!(CalCtx.followSlamHmd && CalCtx.noHeadTracker))
+		if (light.active)
+			Hint("Not used with Light Sync.", colW);
+		else if (!(CalCtx.followSlamHmd && CalCtx.noHeadTracker))
 			Hint("Inactive: needs HMD Driven + No Tracker.", colW);
 		else if (!st.stayActive)
 			Hint("Waiting for calibration.", colW);
@@ -1466,7 +1691,15 @@ void UserInterface::RenderSettings()
 		VSpace(6.0f);
 	}
 	const char* lockHint = "Keeps your base stations where they were when you calibrated. SteamVR sometimes moves base stations by mistake (for example after a tracker loses tracking or the headset wakes from standby), which makes your hands, feet or the whole view jump. Works in all modes. If you really move a base station, just calibrate again.";
-	if (CalCtx.openHouse)
+	if (light.active)
+	{
+		bool lockOff = false;
+		CheckboxRow("Lock Base Stations", lockHint, &lockOff, colW, false);
+		VSpace(6.0f);
+		Hint("Not needed with Light Sync and stays off while it is active.", colW);
+		VSpace(6.0f);
+	}
+	else if (CalCtx.openHouse)
 	{
 		bool lockOff = false;
 		CheckboxRow("Lock Base Stations", lockHint, &lockOff, colW, false);
@@ -1480,7 +1713,7 @@ void UserInterface::RenderSettings()
 		if (CalCtx.validProfile)
 			SaveProfile(CalCtx);
 	}
-	if (CalCtx.lockBaseStations && !CalCtx.openHouse)
+	if (CalCtx.lockBaseStations && !CalCtx.openHouse && !light.active)
 	{
 		const auto& st = CalCtx.driverStatus;
 		VSpace(6.0f);

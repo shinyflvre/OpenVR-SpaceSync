@@ -117,6 +117,7 @@ protocol::Response IPCClient::Receive()
 
 	if (bytesRead != sizeof response)
 	{
+		otherVersion = true;
 		throw std::runtime_error("Invalid IPC response with size " + std::to_string(bytesRead));
 	}
 
@@ -142,7 +143,8 @@ void IPCClient::ConnectInternal(DWORD waitMs)
 	Send(protocol::Request(protocol::RequestHandshake));
 	auto response = Receive();
 
-	if (response.type != protocol::ResponseHandshake || response.protocol.version != protocol::Version)
+	otherVersion = response.type != protocol::ResponseHandshake || response.protocol.version != protocol::Version;
+	if (otherVersion)
 	{
 		throw std::runtime_error(
 			"Incorrect driver version installed, try reinstalling SpaceSync. (Client: " +

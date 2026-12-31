@@ -38,6 +38,12 @@ cmake-build-*
 # Build Artifacts
 build
 
+# Android app
+.gradle/
+.kotlin/
+local.properties
+*.apk
+
 # Installer inputs staged into bin/ by build.bat (copies of resources/)
 bin/LICENSE
 bin/LICENSE.txt

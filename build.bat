@@ -2,7 +2,7 @@ REM Added by Shinyflvres, 2026-08-23. Part of SpaceSync, a modified version of O
 @echo off
 setlocal EnableDelayedExpansion
 
-set "VERSION=2.8.0"
+set "VERSION=3.0.0"
 
 REM ---------------------------------------------------------------------------
 REM SpaceSync: build everything + create the NSIS installer.
