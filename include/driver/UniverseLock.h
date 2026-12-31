@@ -118,9 +118,12 @@ namespace universe
 			enabled = on;
 			refs = places;
 			universeFix = into;
+			if (shared)
+				refs[sharedRoom] = FrameMul(into, roomGiven);
 		}
 
-		void baseSeen(uint32_t id, const std::string& serial, const Frame& place)
+		// SteamVR reports devices inside one base station, OpenHouse reports all of them in one shared room.
+		void baseSeen(uint32_t id, const std::string& serial, const Frame& place, const Frame& frame)
 		{
 			if (id >= vr::k_unMaxTrackedDeviceCount || serial.empty())
 				return;
@@ -131,6 +134,14 @@ namespace universe
 			d.kind = Base;
 			d.serial = serial;
 			remember(d, place);
+			d.inRoom = serial.rfind("LHB-", 0) == 0 && FrameDistance(place, frame) > 1e-3;
+			if (!d.inRoom)
+				return;
+			if (!shared)
+				for (Dev& other : devs)
+					other.base.clear();
+			shared = true;
+			room = roomGiven = frame;
 		}
 
 		bool basePlace(uint32_t id, Frame& place)
@@ -320,12 +331,17 @@ namespace universe
 			bool fadeLogged = true;
 			double fadeDuration = 0.15;
 			std::string fadeFromBase;
+			bool inRoom = false;
 		};
+
+		static constexpr const char* sharedRoom = "shared room";
 
 		std::mutex mutex;
 		Dev devs[vr::k_unMaxTrackedDeviceCount];
 		std::map<std::string, Frame> refs;
 		Frame universeFix;
+		Frame room, roomGiven;
+		bool shared = false;
 		bool enabled = false;
 		bool paused = false;
 		bool loaded = false;
@@ -374,6 +390,8 @@ namespace universe
 				return;
 			Frame f = { quaternionNormalize(pose.qWorldFromDriverRotation * pose.qRotation), FrameApply({ quaternionNormalize(pose.qWorldFromDriverRotation), vecFromArray(pose.vecWorldFromDriverTranslation) }, vecFromArray(pose.vecPosition)) };
 			remember(d, f);
+			if (d.inRoom)
+				room = { quaternionNormalize(q), vecFromArray(pose.vecWorldFromDriverTranslation) };
 		}
 
 		void remember(Dev& d, const Frame& f)
@@ -403,6 +421,8 @@ namespace universe
 					}
 				}
 			}
+			if (shared && FrameDistance(room, raw) < bestD)
+				best = sharedRoom;
 			return best;
 		}
 

@@ -167,7 +167,7 @@ void ServerTrackedDeviceProvider::EndReferencePose(uint32_t openVRID, uint64_t t
 void ServerTrackedDeviceProvider::GetReferencePositions(protocol::ReferencePositions& out)
 {
 	out.count = 0;
-	referencePoses.eachRaw([&out](uint32_t id, const reference::Placement& placement) {
+	referencePoses.eachRaw([&out](uint32_t id, const reference::Placement& placement, const reference::Placement&) {
 		if (out.count >= protocol::MaxReferencePositions)
 			return;
 		out.openVRID[out.count] = id;
@@ -207,11 +207,16 @@ void ServerTrackedDeviceProvider::FeedCameraStations()
 	if (!cameraSource)
 		return;
 
-	std::vector<std::pair<uint32_t, reference::Placement>> raw;
-	referencePoses.eachRaw([&raw](uint32_t id, const reference::Placement& placement) { raw.push_back({ id, placement }); });
+	struct Seen
+	{
+		uint32_t id;
+		reference::Placement placement, frame;
+	};
+	std::vector<Seen> raw;
+	referencePoses.eachRaw([&raw](uint32_t id, const reference::Placement& placement, const reference::Placement& frame) { raw.push_back({ id, placement, frame }); });
 
 	std::vector<camera::Station> stations;
-	for (const auto& [id, placement] : raw)
+	for (const auto& [id, placement, frame] : raw)
 	{
 		vr::PropertyContainerHandle_t container = vr::VRProperties()->TrackedDeviceToPropertyContainer(id);
 		std::string serial = vr::VRProperties()->GetStringProperty(container, vr::Prop_SerialNumber_String);
@@ -221,7 +226,7 @@ void ServerTrackedDeviceProvider::FeedCameraStations()
 		s.id = camera::StationId(serial);
 		if (!serial.empty())
 		{
-			stationLock.baseSeen(id, serial, { placement.rotation, placement.position });
+			stationLock.baseSeen(id, serial, { placement.rotation, placement.position }, { frame.rotation, frame.position });
 			std::lock_guard<std::mutex> names(stationNameMutex);
 			stationNames[s.id] = serial;
 		}

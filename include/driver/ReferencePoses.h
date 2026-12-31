@@ -31,6 +31,11 @@ namespace reference
 		return p;
 	}
 
+	inline Placement FrameOf(const vr::DriverPose_t& pose)
+	{
+		return { vecFromArray(pose.vecWorldFromDriverTranslation), quaternionNormalize(pose.qWorldFromDriverRotation) };
+	}
+
 	inline bool Usable(const vr::DriverPose_t& pose)
 	{
 		return pose.poseIsValid && pose.deviceIsConnected;
@@ -139,7 +144,7 @@ namespace reference
 			std::lock_guard<std::mutex> lock(mutex);
 			for (uint32_t id = 0; id < vr::k_unMaxTrackedDeviceCount; id++)
 				if (slots[id].used && Usable(slots[id].raw))
-					visit(id, PlacementOf(slots[id].raw));
+					visit(id, PlacementOf(slots[id].raw), FrameOf(slots[id].raw));
 		}
 
 	private:
