@@ -7,6 +7,8 @@ Needs a rooted Galaxy XR with KernelSU.
 * `headset` is the small root program that reads the cameras and talks to the PC.
 * `app` is the Android app with the UI. It starts and stops the root program.
 
+The Quest Pro uses the same program as a Magisk module and does not need the app, see [../Meta Quest Pro](../Meta%20Quest%20Pro).
+
 ## Build
 
 You need the Android NDK, Gradle 8.9, JDK 17 or 21 and the Android SDK (platform 35, build tools 36.0.0). Set `ANDROID_HOME` and `JAVA_HOME`.

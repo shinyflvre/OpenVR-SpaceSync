@@ -131,8 +131,11 @@ namespace camera
 		LinkStatus status() const;
 
 		static bool random(uint8_t* data, size_t size);
+		static Key publicKey(const Key& secret);
 
 	private:
+		void wakeUp();
+
 		struct Impl;
 		std::unique_ptr<Impl> impl;
 	};

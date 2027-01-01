@@ -3,11 +3,27 @@
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <windows.h>
+#endif
 
 #include "CameraLink.h"
 extern "C"
@@ -23,6 +39,19 @@ extern "C"
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "bcrypt.lib")
+
+#ifndef _WIN32
+// the names winsock uses, the sockets themselves are nearly the same
+using SOCKET = int;
+using BOOL = int;
+constexpr int TRUE = 1, INVALID_SOCKET = -1, SOCKET_ERROR = -1;
+constexpr int WSAEWOULDBLOCK = EWOULDBLOCK, WSAECONNRESET = ECONNREFUSED, WSAEMSGSIZE = EMSGSIZE;
+static int WSAGetLastError() { return errno; }
+static int closesocket(int s) { return close(s); }
+#else
+using socklen_t = int;
+constexpr int MSG_NOSIGNAL = 0;
+#endif
 
 namespace camera
 {
@@ -99,6 +128,20 @@ namespace camera
 		std::vector<Network> Networks()
 		{
 			std::vector<Network> out;
+#ifndef _WIN32
+			ifaddrs* all = nullptr;
+			if (getifaddrs(&all))
+				return out;
+			for (ifaddrs* a = all; a; a = a->ifa_next)
+			{
+				if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || !a->ifa_netmask || !(a->ifa_flags & IFF_UP) || (a->ifa_flags & IFF_LOOPBACK))
+					continue;
+				const uint32_t mask = reinterpret_cast<sockaddr_in*>(a->ifa_netmask)->sin_addr.s_addr;
+				if (mask && ntohl(mask) <= 0xfffffffcu)
+					out.push_back({ reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr.s_addr, mask });
+			}
+			freeifaddrs(all);
+#else
 			std::vector<uint8_t> memory(32768);
 			ULONG size = static_cast<ULONG>(memory.size());
 			const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME;
@@ -124,6 +167,7 @@ namespace camera
 					out.push_back({ own, htonl(~(0xffffffffu >> u->OnLinkPrefixLength)) });
 				}
 			}
+#endif
 			return out;
 		}
 
@@ -208,8 +252,12 @@ namespace camera
 		std::atomic<bool> quit{ false };
 		std::atomic<bool> want{ false };
 		std::atomic<bool> pairing{ false };
+#ifdef _WIN32
 		WSAEVENT wake = WSA_INVALID_EVENT;
 		bool winsock = false;
+#else
+		int wake = -1;
+#endif
 
 		mutable std::mutex mutex;
 		LinkStatus shared;
@@ -220,8 +268,10 @@ namespace camera
 		SOCKET knocks = INVALID_SOCKET;
 		SOCKET udp = INVALID_SOCKET;
 		SOCKET tcp = INVALID_SOCKET;
+#ifdef _WIN32
 		WSAEVENT udpEvent = WSA_INVALID_EVENT;
 		WSAEVENT tcpEvent = WSA_INVALID_EVENT;
+#endif
 		uint8_t nonce[16]{};
 		uint8_t ownTag[16]{};
 		std::vector<Seen> seen;
@@ -272,7 +322,9 @@ namespace camera
 				return;
 			closesocket(tcp);
 			tcp = INVALID_SOCKET;
+#ifdef _WIN32
 			WSAResetEvent(tcpEvent);
+#endif
 			if (why)
 				log("Headset connection closed: %s", why);
 			bool was = live;
@@ -299,7 +351,7 @@ namespace camera
 			size_t at = 0;
 			while (at < output.size())
 			{
-				int n = send(tcp, reinterpret_cast<const char*>(output.data() + at), static_cast<int>(output.size() - at), 0);
+				int n = send(tcp, reinterpret_cast<const char*>(output.data() + at), static_cast<int>(output.size() - at), MSG_NOSIGNAL);
 				if (n > 0)
 				{
 					at += n;
@@ -374,7 +426,7 @@ namespace camera
 		{
 			ssl_datagram d;
 			sockaddr_in from{};
-			int size = sizeof from;
+			socklen_t size = sizeof from;
 			for (int i = 0; i < 64; i++)
 			{
 				size = sizeof from;
@@ -475,7 +527,14 @@ namespace camera
 				return;
 			BOOL on = TRUE;
 			setsockopt(tcp, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+#ifdef _WIN32
 			WSAEventSelect(tcp, tcpEvent, FD_CONNECT | FD_READ | FD_WRITE | FD_CLOSE);
+			const int waiting = WSAEWOULDBLOCK;
+#else
+			fcntl(tcp, F_SETFL, fcntl(tcp, F_GETFL) | O_NONBLOCK);
+			fcntl(tcp, F_SETFD, FD_CLOEXEC);
+			const int waiting = EINPROGRESS;
+#endif
 			peer = target.address;
 			opening = true;
 			ready = live = false;
@@ -490,7 +549,7 @@ namespace camera
 				s.address = AddressText(peer);
 				s.code.clear();
 			});
-			if (connect(tcp, reinterpret_cast<const sockaddr*>(&peer), sizeof peer) == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK)
+			if (connect(tcp, reinterpret_cast<const sockaddr*>(&peer), sizeof peer) == SOCKET_ERROR && WSAGetLastError() != waiting)
 				closeTcp("connection refused");
 		}
 
@@ -771,8 +830,30 @@ namespace camera
 			publish([](LinkStatus& s) { s.phase = LinkPhase::Searching; });
 			while (!quit)
 			{
+				const int wait = tcp != INVALID_SOCKET && live && Now() - liveAt < 1.5 ? 10 : 50;
+#ifndef _WIN32
+				pollfd events[] = { { wake, POLLIN, 0 }, { udp, POLLIN, 0 }, { knocks, POLLIN, 0 },
+					{ tcp, static_cast<short>(opening ? POLLOUT : output.empty() ? POLLIN : POLLIN | POLLOUT), 0 } };
+				poll(events, 4, wait);
+				eventfd_t count;
+				eventfd_read(wake, &count);
+				double now = Now();
+				for (SOCKET s : { udp, knocks })
+					if (s != INVALID_SOCKET)
+						hearDatagrams(s, now);
+				if (tcp != INVALID_SOCKET)
+				{
+					if (opening && events[3].revents)
+					{
+						int error = 0;
+						socklen_t size = sizeof error;
+						if (getsockopt(tcp, SOL_SOCKET, SO_ERROR, &error, &size) || error)
+							closeTcp("connection refused");
+						else
+							begin();
+					}
+#else
 				HANDLE events[] = { wake, udpEvent, tcpEvent };
-				DWORD wait = tcp != INVALID_SOCKET && live && Now() - liveAt < 1.5 ? 10 : 50;
 				WSAWaitForMultipleEvents(3, events, FALSE, wait, FALSE);
 				WSAResetEvent(wake);
 				double now = Now();
@@ -796,6 +877,7 @@ namespace camera
 						else
 							begin();
 					}
+#endif
 					if (tcp != INVALID_SOCKET && !opening)
 						hearTcp(now);
 				}
@@ -811,7 +893,18 @@ namespace camera
 
 	bool CameraLink::random(uint8_t* data, size_t size)
 	{
+#ifdef _WIN32
 		return BCryptGenRandom(nullptr, data, static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+#else
+		return getrandom(data, size, 0) == static_cast<ssize_t>(size);
+#endif
+	}
+
+	Key CameraLink::publicKey(const Key& secret)
+	{
+		Key k;
+		crypto_x25519_public_key(k.data(), secret.data());
+		return k;
 	}
 
 	CameraLink::CameraLink(LinkListener& listener) : impl(std::make_unique<Impl>(listener))
@@ -827,10 +920,12 @@ namespace camera
 	{
 		stop();
 		Impl& o = *impl;
+#ifdef _WIN32
 		WSADATA data;
 		o.winsock = WSAStartup(MAKEWORD(2, 2), &data) == 0;
 		if (!o.winsock)
 			return false;
+#endif
 		o.config = config;
 		if (o.config.computerName.empty())
 			o.config.computerName = "PC";
@@ -842,16 +937,22 @@ namespace camera
 		memcpy(o.ownTag, hash, sizeof o.ownTag);
 		o.input.resize(4 + SSL_MAX_FRAME);
 		o.plain.resize(SSL_MAX_PLAIN);
+#ifdef _WIN32
 		o.wake = WSACreateEvent();
 		o.udpEvent = WSACreateEvent();
 		o.tcpEvent = WSACreateEvent();
+		auto listen = [&](SOCKET s) { return WSAEventSelect(s, o.udpEvent, FD_READ) != SOCKET_ERROR; };
+#else
+		o.wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+		auto listen = [&](SOCKET s) { return !fcntl(s, F_SETFD, FD_CLOEXEC) && !fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK); };
+#endif
 		BOOL on = TRUE;
 		sockaddr_in any{};
 		any.sin_family = AF_INET;
 		o.udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 		setsockopt(o.udp, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof on);
-		int length = sizeof any;
-		if (bind(o.udp, reinterpret_cast<const sockaddr*>(&any), sizeof any) == SOCKET_ERROR || getsockname(o.udp, reinterpret_cast<sockaddr*>(&any), &length) == SOCKET_ERROR || WSAEventSelect(o.udp, o.udpEvent, FD_READ) == SOCKET_ERROR)
+		socklen_t length = sizeof any;
+		if (bind(o.udp, reinterpret_cast<const sockaddr*>(&any), sizeof any) == SOCKET_ERROR || getsockname(o.udp, reinterpret_cast<sockaddr*>(&any), &length) == SOCKET_ERROR || !listen(o.udp))
 		{
 			stop();
 			return false;
@@ -859,7 +960,7 @@ namespace camera
 		o.udpPort = ntohs(any.sin_port);
 		o.knocks = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 		any.sin_port = htons(SSL_PORT);
-		if (bind(o.knocks, reinterpret_cast<const sockaddr*>(&any), sizeof any) == SOCKET_ERROR || WSAEventSelect(o.knocks, o.udpEvent, FD_READ) == SOCKET_ERROR)
+		if (bind(o.knocks, reinterpret_cast<const sockaddr*>(&any), sizeof any) == SOCKET_ERROR || !listen(o.knocks))
 		{
 			closesocket(o.knocks);
 			o.knocks = INVALID_SOCKET;
@@ -885,8 +986,7 @@ namespace camera
 	{
 		Impl& o = *impl;
 		o.quit = true;
-		if (o.wake != WSA_INVALID_EVENT)
-			WSASetEvent(o.wake);
+		wakeUp();
 		if (o.thread.joinable())
 			o.thread.join();
 		for (SOCKET* s : { &o.udp, &o.knocks, &o.tcp })
@@ -895,16 +995,22 @@ namespace camera
 				closesocket(*s);
 			*s = INVALID_SOCKET;
 		}
+#ifdef _WIN32
 		for (WSAEVENT* e : { &o.wake, &o.udpEvent, &o.tcpEvent })
 		{
 			if (*e != WSA_INVALID_EVENT)
 				WSACloseEvent(*e);
 			*e = WSA_INVALID_EVENT;
 		}
-		crypto_wipe(o.config.secret.data(), o.config.secret.size());
 		if (o.winsock)
 			WSACleanup();
 		o.winsock = false;
+#else
+		if (o.wake >= 0)
+			close(o.wake);
+		o.wake = -1;
+#endif
+		crypto_wipe(o.config.secret.data(), o.config.secret.size());
 	}
 
 	void CameraLink::connectTo(const std::string& address)
@@ -913,8 +1019,18 @@ namespace camera
 			std::lock_guard<std::mutex> lock(impl->mutex);
 			impl->requested = address;
 		}
+		wakeUp();
+	}
+
+	void CameraLink::wakeUp()
+	{
+#ifdef _WIN32
 		if (impl->wake != WSA_INVALID_EVENT)
 			WSASetEvent(impl->wake);
+#else
+		if (impl->wake >= 0)
+			eventfd_write(impl->wake, 1);
+#endif
 	}
 
 	void CameraLink::allowPairing(bool allow)

@@ -10,9 +10,12 @@
 #include <poll.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include "reader.h"
 #include "ss_lens.h"
+#include "quest_lens.h"
+#include "quest_reader.h"
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
@@ -52,6 +55,8 @@ static size_t logSize;
 static char *outText;
 static size_t outSize;
 static volatile sig_atomic_t leave;
+/* started by the app the commands come from stdin. As a service one order at a time comes over the control socket */
+static int service, control = -1, inFd = 0, outFd = 1, answered, leaveCode;
 
 static void Leave(int s) { (void)s; leave = 1; }
 
@@ -199,6 +204,8 @@ static int Sha256(const char *path, char hex[65])
 
 static int FirmwareKnown(void)
 {
+	/* the Quest reader looks at what it finds when it starts, there is no list of known versions */
+	if (headsetType == SSL_QUEST_PRO) return 1;
 #ifdef __ANDROID__
 	static const char *const files[] = { "/vendor/lib64/libqvrcamera_client.qti.so", "/vendor/lib64/libqvrcameraservice.so" };
 	static const char *const good[][2] = { { "cd34ddf44087a764d67f654b2be77f31fad74fedf164c39193ff5af1f6a62a94", "0e33dd338e6a12e0a298067ff30cb3af169f9b235e57fe51700950b9ef10dfc9" } };
@@ -212,6 +219,15 @@ static int FirmwareKnown(void)
 #endif
 }
 
+static void Turned(const double R[9], double q[4])
+{
+	double x = sqrt(fmax(0, 1 + R[0] - R[4] - R[8])) / 2, y = sqrt(fmax(0, 1 - R[0] + R[4] - R[8])) / 2, z = sqrt(fmax(0, 1 - R[0] - R[4] + R[8])) / 2;
+	q[0] = sqrt(fmax(0, 1 + R[0] + R[4] + R[8])) / 2;
+	q[1] = copysign(x, R[7] - R[5]);
+	q[2] = copysign(y, R[2] - R[6]);
+	q[3] = copysign(z, R[3] - R[1]);
+}
+
 static int LoadLenses(const char *path)
 {
 	static const char *const names[] = { "trackingA_curved", "trackingB_curved", "trackingC_curved", "trackingD_curved" };
@@ -223,17 +239,11 @@ static int LoadLenses(const char *path)
 	for (int c = 0; c < 4; c++) {
 		ssl_camera *o = &lenses[c];
 		if (!ss_lens_load(text, n, names[c], &l) || l.w != RD_SIDE || l.h != RD_SIDE) { Log("lens %s not usable", names[c]); break; }
-		const double *R = l.R;
-		double w = sqrt(fmax(0, 1 + R[0] + R[4] + R[8])) / 2, x = sqrt(fmax(0, 1 + R[0] - R[4] - R[8])) / 2;
-		double y = sqrt(fmax(0, 1 - R[0] + R[4] - R[8])) / 2, z = sqrt(fmax(0, 1 - R[0] - R[4] + R[8])) / 2;
 		o->id = (uint8_t)(c + 1);
 		o->grid = SSL_GRID;
 		o->width = (uint16_t)l.w;
 		o->height = (uint16_t)l.h;
-		o->q[0] = w;
-		o->q[1] = copysign(x, R[7] - R[5]);
-		o->q[2] = copysign(y, R[2] - R[6]);
-		o->q[3] = copysign(z, R[3] - R[1]);
+		Turned(l.R, o->q);
 		memcpy(o->t, l.t, sizeof o->t);
 		for (int i = 0; i < SSL_GRID * SSL_GRID; i++) {
 			double d[3], step = (RD_SIDE - 1.0) / (SSL_GRID - 1);
@@ -246,6 +256,55 @@ static int LoadLenses(const char *path)
 	}
 	free(text);
 	return lensCount == 4;
+}
+
+/* the newest calibration the headset made itself, else the one from the factory */
+static void QuestCalibration(char *out, size_t size)
+{
+	static const char folder[] = "/persist/calibration/online";
+	DIR *d = opendir(folder);
+	struct dirent *e;
+	time_t best = 0;
+	snprintf(out, size, "/persist/calibration/camera_calibration.json");
+	while (d && (e = readdir(d))) {
+		char path[300];
+		struct stat st;
+		snprintf(path, sizeof path, "%s/%s", folder, e->d_name);
+		if (e->d_name[0] == '.' || stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size < 1000 || st.st_mtime < best) continue;
+		best = st.st_mtime;
+		snprintf(out, size, "%s", path);
+	}
+	if (d) closedir(d);
+}
+
+static int LoadQuestLenses(const char *path)
+{
+	ql_lens l[RQ_CAMERAS];
+	size_t n;
+	char *text = ReadAll(path, &n, 16 << 20);
+	lensCount = 0;
+	int found = text ? ql_load(text, n, l, RQ_CAMERAS) : 0;
+	free(text);
+	if (found != RQ_CAMERAS || l[0].w != l[1].w || l[0].h != l[1].h) { Log("%d side cameras in %s", found, path); return 0; }
+	rq_width = l[0].w;
+	rq_height = l[0].h;
+	for (int c = 0; c < found; c++) {
+		ssl_camera *o = &lenses[c];
+		o->id = (uint8_t)(c + 1);
+		o->grid = SSL_GRID;
+		o->width = (uint16_t)l[c].w;
+		o->height = (uint16_t)l[c].h;
+		Turned(l[c].R, o->q);
+		memcpy(o->t, l[c].t, sizeof o->t);
+		for (int i = 0; i < SSL_GRID * SSL_GRID; i++) {
+			double a[2];
+			ql_angle(&l[c], i % SSL_GRID * (l[c].w - 1.0) / (SSL_GRID - 1), i / SSL_GRID * (l[c].h - 1.0) / (SSL_GRID - 1), a);
+			o->angle[i][0] = (float)a[0];
+			o->angle[i][1] = (float)a[1];
+		}
+		lensCount++;
+	}
+	return 1;
 }
 
 static void Property(const char *name, char *out, size_t n)
@@ -265,15 +324,25 @@ static void Print(const char *text, size_t n)
 	outSize += n;
 }
 
+static void Detach(void)
+{
+	if (inFd >= 0) close(inFd);
+	inFd = outFd = -1;
+	outSize = 0;
+	answered = 0;
+}
+
 static void Flush(void)
 {
+	if (outFd < 0) outSize = 0;
 	while (outSize) {
-		ssize_t n = write(1, outText, outSize);
+		ssize_t n = write(outFd, outText, outSize);
 		if (n < 0 && errno == EINTR) continue;
-		if (n <= 0) return;
+		if (n <= 0) { if (service && errno != EAGAIN) Detach(); return; }
 		memmove(outText, outText + n, outSize - n);
 		outSize -= n;
 	}
+	if (answered) Detach();
 }
 
 static Link *Live(void) { for (int i = 0; i < LINKS; i++) if (links[i].fd >= 0 && links[i].live) return &links[i]; return NULL; }
@@ -358,6 +427,8 @@ static int KnownNear(int64_t now)
 static int PairingOpen(void)
 {
 	int64_t now = ss_boot();
+	/* a service only takes the PCs it was given with --pair */
+	if (service) return 0;
 	if (now < pairOpen) return 1;
 	if (!enabled || now <= pairBlocked) return 0;
 	return !knownCount || (now - startedAt > 4 * SEC && now - startedAt < 180 * SEC && !KnownNear(now));
@@ -552,10 +623,12 @@ static void StartReader(void)
 		close(udp);
 		close(tcp);
 		for (int i = 0; i < LINKS; i++) if (links[i].fd >= 0) close(links[i].fd);
+		if (service) { close(control); if (inFd >= 0) close(inFd); }
 		int none = open("/dev/null", O_RDWR);
 		for (int i = 0; i < 3; i++) dup2(none, i);
 		crypto_wipe(secret, 32);
 		for (int i = 0; i < LINKS; i++) crypto_wipe(&links[i].s, sizeof links[i].s);
+		if (headsetType == SSL_QUEST_PRO) rq_main(pair[1]);
 		rd_main(pair[1]);
 	}
 	close(pair[1]);
@@ -589,6 +662,7 @@ static void Watch(void)
 		close(readerFd);
 		readerFd = -1;
 		reader = 0;
+		if (headsetType == SSL_QUEST_PRO) rq_trace_off();
 		int code = WIFEXITED(status) ? WEXITSTATUS(status) : 100 + WTERMSIG(status);
 		Log("cameras stopped (%d)", code);
 		if (!stopping && code) {
@@ -707,19 +781,111 @@ static void SendLog(void)
 	Print("\"}}\n", 4);
 }
 
+static void StartWork(void)
+{
+	if (!enabled) startedAt = ss_boot();
+	enabled = 1;
+	failures = 0;
+	nextStart = 0;
+	problem = !lensCount ? "calibration" : FirmwareKnown() ? NULL : "firmware";
+	Log("start");
+	KnockAll();
+}
+
+static socklen_t ControlName(struct sockaddr_un *a)
+{
+	static const char name[] = "app.spacesync.headset";
+	memset(a, 0, sizeof *a);
+	a->sun_family = AF_UNIX;
+	memcpy(a->sun_path + 1, name, sizeof name - 1);
+	return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + sizeof name);
+}
+
+static int OpenControl(void)
+{
+	struct sockaddr_un a;
+	socklen_t n = ControlName(&a);
+	control = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	return control >= 0 && !bind(control, (struct sockaddr *)&a, n) && !listen(control, 2);
+}
+
+static int Owner(int fd)
+{
+	struct ucred c;
+	socklen_t n = sizeof c;
+	return !getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &c, &n) && c.uid == geteuid();
+}
+
+static int Attached(void)
+{
+	int fd = accept4(control, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	if (fd < 0) return 0;
+	if (!Owner(fd)) { close(fd); return 0; }
+	Detach();
+	inFd = outFd = fd;
+	return 1;
+}
+
+/* hands one order to the running service and prints what it answers */
+static int Tool(const char *order, const char *value)
+{
+	struct sockaddr_un a;
+	socklen_t n = ControlName(&a);
+	char m[4096];
+	int fd = -1, size = snprintf(m, sizeof m, "{\"cmd\":\"%s\",\"key\":\"%s\"}\n", order, value);
+	if (size >= (int)sizeof m) return 2;
+	for (int i = 0; i < 50 && fd < 0; i++) {
+		if (i) usleep(200000);
+		fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		if (fd >= 0 && connect(fd, (struct sockaddr *)&a, n)) { close(fd); fd = -1; }
+		if (fd < 0 && !strcmp(order, "quit")) return 5;
+	}
+	if (fd < 0 || !Owner(fd)) { fprintf(stderr, "SpaceSync is not running\n"); return 5; }
+	struct timeval limit = { 10, 0 };
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+	if (write(fd, m, size) != size) return 5;
+	int any = 0;
+	for (ssize_t got; (got = read(fd, m, sizeof m)) > 0; any = 1)
+		for (ssize_t at = 0, w; at < got; at += w) if ((w = write(1, m + at, got - at)) <= 0) return 0;
+	return any ? 0 : 6;
+}
+
+static int FromHex(const char *text, uint8_t key[32])
+{
+	if (strlen(text) != 64 || strspn(text, "0123456789abcdef") != 64) return 0;
+	for (int i = 0; i < 32; i++) { unsigned v; sscanf(text + 2 * i, "%2x", &v); key[i] = (uint8_t)v; }
+	return 1;
+}
+
+static void Order(const char *line)
+{
+	char cmd[16] = "", value[80] = "", text[80];
+	uint8_t key[32];
+	if (answered) return;
+	answered = 1;
+	if (!Field(line, "cmd", cmd, sizeof cmd)) return;
+	if (!strcmp(cmd, "pair") && Field(line, "key", value, sizeof value) && FromHex(value, key)) {
+		static const char name[32] = "PC";
+		Remember(key, name);
+		if (FindKnown(key) < 0) return;
+		for (int i = 0; i < PCS; i++) { uint8_t id[4]; PcId(key, id); pcs[i].paired |= !memcmp(pcs[i].id, id, 4); }
+		Log("a PC was paired over adb");
+		Hex(own, 32, text);
+		text[64] = '\n';
+		Print(text, 65);
+		KnockAll();
+	} else if (!strcmp(cmd, "status")) Status();
+	else if (!strcmp(cmd, "log")) Print(logText, logSize);
+	else if (!strcmp(cmd, "quit")) { Print("ok\n", 3); Flush(); leave = 1; leaveCode = 10; }
+}
+
 static void Command(const char *line)
 {
 	char cmd[16] = "", value[40] = "";
 	if (!Field(line, "cmd", cmd, sizeof cmd)) return;
 	int64_t now = ss_boot();
 	if (!strcmp(cmd, "start")) {
-		if (!enabled) startedAt = now;
-		enabled = 1;
-		failures = 0;
-		nextStart = 0;
-		problem = !lensCount ? "calibration" : FirmwareKnown() ? NULL : "firmware";
-		Log("start");
-		KnockAll();
+		StartWork();
 	} else if (!strcmp(cmd, "stop")) {
 		enabled = 0;
 		problem = NULL;
@@ -784,12 +950,15 @@ static int Listen(void)
 
 int main(int argc, char **argv)
 {
-	const char *profile = "/mnt/vendor/efs/device_profile.textproto";
+	char profile[300] = "", device[32] = "";
 	static char input[4096];
 	size_t have = 0, n;
-	for (int i = 1; i + 1 < argc; i += 2) {
+	if (argc > 2 && !strcmp(argv[1], "--pair")) { uint8_t key[32]; return FromHex(argv[2], key) ? Tool("pair", argv[2]) : 2; }
+	if (argc > 1 && (!strcmp(argv[1], "--status") || !strcmp(argv[1], "--log") || !strcmp(argv[1], "--quit"))) return Tool(argv[1] + 2, "");
+	if (argc > 1 && !strcmp(argv[1], "--service")) { service = 1; inFd = outFd = -1; }
+	for (int i = 1 + service; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--dir")) snprintf(dir, sizeof dir, "%s", argv[i + 1]);
-		if (!strcmp(argv[i], "--profile")) profile = argv[i + 1];
+		if (!strcmp(argv[i], "--profile")) snprintf(profile, sizeof profile, "%s", argv[i + 1]);
 	}
 	umask(077);
 	signal(SIGPIPE, SIG_IGN);
@@ -801,40 +970,52 @@ int main(int argc, char **argv)
 	if (!outText) return 1;
 	Property("ro.product.model", model, sizeof model);
 	Property("ro.build.version.incremental", firmware, sizeof firmware);
+	Property("ro.product.device", device, sizeof device);
+	if (!strncmp(device, "seacliff", 8)) headsetType = SSL_QUEST_PRO;
 	char *boot = ReadAll("/proc/sys/kernel/random/boot_id", &n, 64);
 	if (boot) { crypto_blake2b(bootId, 16, (uint8_t *)boot, n); free(boot); }
-	fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
-	fcntl(1, F_SETFL, fcntl(1, F_GETFL) | O_NONBLOCK);
+	if (!service) {
+		fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+		fcntl(1, F_SETFL, fcntl(1, F_GETFL) | O_NONBLOCK);
+	}
 	if (!LoadKeys()) { static const char text[] = "{\"protocol\":1,\"state\":\"error\",\"reason\":\"module\"}\n"; Print(text, sizeof text - 1); Flush(); return 3; }
 	int listening = Listen();
 	for (int i = 0; !listening && !leave && i < 30; i++) { usleep(200000); listening = Listen(); }
 	if (!listening) { static const char text[] = "{\"protocol\":1,\"state\":\"error\",\"reason\":\"busy\"}\n"; Print(text, sizeof text - 1); Flush(); return 4; }
+	if (service && !OpenControl()) return 4;
 	LeaveAppGroup();
-	LoadLenses(profile);
+	if (headsetType == SSL_QUEST_PRO) {
+		if (!profile[0]) QuestCalibration(profile, sizeof profile);
+		LoadQuestLenses(profile);
+	} else LoadLenses(profile[0] ? profile : "/mnt/vendor/efs/device_profile.textproto");
 	Health();
 	Log("SpaceSync " BUILD " on %s %s, %d lenses, %d paired", model, firmware, lensCount, knownCount);
+	if (service) StartWork();
 	int64_t tick = 0, slow = 0, knock = 0;
 	char shown[64] = "";
 	signal(SIGALRM, rd_crash);
 	while (!leave) {
 		alarm(10);
-		struct pollfd f[4 + LINKS] = { { 0, POLLIN, 0 }, { udp, POLLIN, 0 }, { tcp, POLLIN, 0 }, { readerFd, POLLIN, 0 } };
+		struct pollfd f[5 + LINKS] = { { inFd, POLLIN, 0 }, { udp, POLLIN, 0 }, { tcp, POLLIN, 0 }, { readerFd, POLLIN, 0 } };
 		for (int i = 0; i < LINKS; i++) f[4 + i] = (struct pollfd){ links[i].fd, (short)(POLLIN | (links[i].queued ? POLLOUT : 0)), 0 };
-		poll(f, 4 + LINKS, 100);
+		f[4 + LINKS] = (struct pollfd){ control, POLLIN, 0 };
+		poll(f, 5 + LINKS, 100);
 		if (f[0].revents) {
-			ssize_t r = read(0, input + have, sizeof input - 1 - have);
-			if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) break;
+			ssize_t r = read(inFd, input + have, sizeof input - 1 - have);
+			if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) { if (!service) break; Detach(); have = 0; }
 			if (r > 0) have += r;
 			input[have] = 0;
 			for (char *end; (end = memchr(input, '\n', have));) {
 				*end = 0;
-				Command(input);
+				if (service) Order(input);
+				else Command(input);
 				have -= end + 1 - input;
 				memmove(input, end + 1, have);
 				input[have] = 0;
 			}
 			if (have == sizeof input - 1) have = 0;
 		}
+		if (f[4 + LINKS].revents && Attached()) have = 0;
 		if (f[1].revents) Ask();
 		if (f[2].revents) Accept();
 		if (f[3].revents) FromReader();
@@ -853,7 +1034,7 @@ int main(int argc, char **argv)
 		if (enabled && !Live() && now - knock > 3 * SEC) { knock = now; KnockAll(); }
 		char key[64];
 		snprintf(key, sizeof key, "%d%d%d%d%d%d%d%d%s", enabled, readerRunning, !!Live(), asking != NULL, wanted, resultFresh, result.state, result.confirmed, problem ? problem : "");
-		if (now - tick > SEC || strcmp(key, shown)) { tick = now; strcpy(shown, key); Status(); TellState(); Link *l = Live(); if (l) Push(l); }
+		if (now - tick > SEC || strcmp(key, shown)) { tick = now; strcpy(shown, key); if (!service) Status(); TellState(); Link *l = Live(); if (l) Push(l); }
 		Flush();
 	}
 	enabled = 0;
@@ -863,5 +1044,5 @@ int main(int argc, char **argv)
 	}
 	for (int i = 0; i < LINKS; i++) Drop(&links[i], NULL);
 	crypto_wipe(secret, 32);
-	return 0;
+	return leaveCode;
 }
