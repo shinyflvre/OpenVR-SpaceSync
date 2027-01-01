@@ -14,7 +14,7 @@
 
 namespace protocol
 {
-	const uint32_t Version = 22;
+	const uint32_t Version = 23;
 	const uint32_t MaxReferencePositions = 16;
 	const uint32_t MaxLightSyncHeadsets = 4;
 
