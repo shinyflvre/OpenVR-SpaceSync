@@ -6,6 +6,20 @@
 #include <string>
 #include <stdexcept>
 
+#ifndef _WIN32
+#include "Folders.h"
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
+
+static void CloseHandle(HANDLE h) { close(h); }
+static void Sleep(DWORD ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+#else
 static std::string LastErrorString(DWORD lastError)
 {
 	LPSTR buffer = nullptr;
@@ -18,6 +32,7 @@ static std::string LastErrorString(DWORD lastError)
 	LocalFree(buffer);
 	return message;
 }
+#endif
 
 IPCClient::~IPCClient()
 {
@@ -46,7 +61,7 @@ void IPCClient::Connect()
 			if (attempt >= 3)
 				throw;
 
-			fprintf(stderr, "IPC connect failed (attempt %d/3), retrying in %lums: %s\n", attempt, delayMs, e.what());
+			fprintf(stderr, "IPC connect failed (attempt %d/3), retrying in %lums: %s\n", attempt, static_cast<unsigned long>(delayMs), e.what());
 			Sleep(delayMs);
 			delayMs *= 2;
 		}
@@ -92,17 +107,23 @@ protocol::Response IPCClient::SendBlocking(const protocol::Request &request)
 
 void IPCClient::Send(const protocol::Request &request)
 {
+#ifdef _WIN32
 	DWORD bytesWritten;
 	BOOL success = WriteFile(pipe, &request, sizeof request, &bytesWritten, 0);
 	if (!success)
 	{
 		throw std::runtime_error("Error writing IPC request. Error: " + LastErrorString(GetLastError()));
 	}
+#else
+	if (send(pipe, &request, sizeof request, MSG_NOSIGNAL) != sizeof request)
+		throw std::runtime_error(std::string("Error writing IPC request. Error: ") + strerror(errno));
+#endif
 }
 
 protocol::Response IPCClient::Receive()
 {
 	protocol::Response response(protocol::ResponseInvalid);
+#ifdef _WIN32
 	DWORD bytesRead;
 
 	BOOL success = ReadFile(pipe, &response, sizeof response, &bytesRead, 0);
@@ -114,6 +135,11 @@ protocol::Response IPCClient::Receive()
 			throw std::runtime_error("Error reading IPC response. Error: " + LastErrorString(lastError));
 		}
 	}
+#else
+	const ssize_t bytesRead = recv(pipe, &response, sizeof response, MSG_TRUNC);
+	if (bytesRead <= 0)
+		throw std::runtime_error(std::string("Error reading IPC response. Error: ") + (bytesRead ? strerror(errno) : "closed"));
+#endif
 
 	if (bytesRead != sizeof response)
 	{
@@ -126,6 +152,7 @@ protocol::Response IPCClient::Receive()
 
 void IPCClient::ConnectInternal(DWORD waitMs)
 {
+#ifdef _WIN32
 	LPCTSTR pipeName = TEXT(SPACESYNC_PIPE_NAME);
 	WaitNamedPipe(pipeName, waitMs);
 	pipe = CreateFile(pipeName, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
@@ -139,6 +166,20 @@ void IPCClient::ConnectInternal(DWORD waitMs)
 	{
 		throw std::runtime_error("Couldn't set pipe mode. Error: " + LastErrorString(GetLastError()));
 	}
+#else
+	(void)waitMs;
+	sockaddr_un address = {};
+	address.sun_family = AF_UNIX;
+	const std::string name = folders::SocketName(SPACESYNC_SOCKET_NAME);
+	memcpy(address.sun_path, name.data(), name.size());
+	Disconnect();
+	pipe = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	const timeval patience = { 5, 0 };
+	if (pipe != INVALID_HANDLE_VALUE)
+		setsockopt(pipe, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+	if (pipe == INVALID_HANDLE_VALUE || connect(pipe, reinterpret_cast<sockaddr*>(&address), static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + name.size())))
+		throw std::runtime_error("SpaceSync driver unavailable. Make sure SteamVR is running and the SpaceSync add-on is enabled in SteamVR settings.");
+#endif
 
 	Send(protocol::Request(protocol::RequestHandshake));
 	auto response = Receive();

@@ -43,6 +43,7 @@ mark_as_advanced(OpenVR_LIBRARY)
 find_file(OpenVR_BINARY
     NAMES
         openvr_api.dll
+        libopenvr_api.so
     PATHS
         ${OpenVR_ROOT}
     PATH_SUFFIXES
@@ -66,6 +67,7 @@ if (OpenVR_FOUND)
             PROPERTIES
                 IMPORTED_IMPLIB "${OpenVR_LIBRARY}"
                 IMPORTED_LOCATION "${OpenVR_BINARY}"
+                IMPORTED_NO_SONAME TRUE
                 INTERFACE_INCLUDE_DIRECTORIES "${OpenVR_INCLUDE_DIR}")
     endif ()
 

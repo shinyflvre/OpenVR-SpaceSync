@@ -7,9 +7,18 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <direct.h>
 #ifdef _WIN32
+#include <direct.h>
 #include <TlHelp32.h>
+#else
+#include "Folders.h"
+#include <cstddef>
+#include <cstring>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+extern char** environ;
 #endif
 
 #include <string>
@@ -18,6 +27,7 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 
 #include <picojson.h>
@@ -71,9 +81,7 @@ static void BeginClose()
 {
     if (g_shutdownScreen)
         return;
-#ifdef _WIN32
     MarkExiting();
-#endif
     size_t stationCount = lighthouse::Stations().size();
     if (!g_desktopForced && !g_handoverToVrInstance && CalCtx.basestationManagement && CalCtx.dynamicBasestationPower && stationCount > 0)
     {
@@ -212,6 +220,146 @@ static void MarkAutoLaunchInitialized()
     DWORD value = 1;
     RegSetKeyValueA(HKEY_CURRENT_USER, "Software\\SpaceSync", "AutoLaunchInitialized", REG_DWORD, &value, sizeof(value));
 }
+#else
+// A socket with a name stands for each of the named objects Windows has. It exists as long as its owner runs
+static int g_showWindowEvent = -1;
+static int g_instanceMutex = -1;
+static int g_handoverEvent = -1;
+static int g_desktopMarker = -1;
+static int g_exitingMarker = -1;
+
+static socklen_t NamedAddress(const char* name, sockaddr_un& address)
+{
+    const std::string full = folders::SocketName(name);
+    address = {};
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, full.data(), full.size());
+    return static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + full.size());
+}
+
+static int CreateNamed(const char* name)
+{
+    sockaddr_un address;
+    const socklen_t size = NamedAddress(name, address);
+    int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (s >= 0 && bind(s, reinterpret_cast<sockaddr*>(&address), size))
+    {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
+static bool ReachNamed(const char* name, bool signal)
+{
+    sockaddr_un address;
+    const socklen_t size = NamedAddress(name, address);
+    int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (s < 0)
+        return false;
+    bool there = connect(s, reinterpret_cast<sockaddr*>(&address), size) == 0;
+    if (there && signal)
+        there = send(s, "", 1, MSG_NOSIGNAL) == 1;
+    close(s);
+    return there;
+}
+
+static bool NamedEventExists(const char* name) { return ReachNamed(name, false); }
+static void SignalNamedEvent(const char* name) { ReachNamed(name, true); }
+
+static bool Signaled(int event)
+{
+    char byte;
+    return event >= 0 && recv(event, &byte, 1, 0) == 1;
+}
+
+static void MarkExiting()
+{
+    if (g_exitingMarker < 0)
+        g_exitingMarker = CreateNamed("SpaceSyncExiting");
+}
+
+static bool SteamVRProcessRunning()
+{
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc", error))
+    {
+        std::string name;
+        if (isdigit(static_cast<unsigned char>(entry.path().filename().string()[0])) && std::getline(std::ifstream(entry.path() / "comm"), name) && name == "vrserver")
+            return true;
+    }
+    return false;
+}
+
+static bool AcquireInstance()
+{
+    int mutex = CreateNamed("SpaceSyncSingleInstance");
+    if (mutex < 0)
+    {
+        bool desktopRunning = NamedEventExists("SpaceSyncDesktopInstance");
+        bool exiting = NamedEventExists("SpaceSyncExiting");
+        if ((!g_desktopPreview && desktopRunning) || g_handoverLaunch || exiting)
+        {
+            if (!g_desktopPreview && desktopRunning)
+            {
+                lighthouse::Note("steamvr instance: asking the desktop instance to hand over");
+                SignalNamedEvent("SpaceSyncHandover");
+            }
+            for (int i = 0; i < 240 && mutex < 0; i++)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                bool leaving = NamedEventExists("SpaceSyncDesktopInstance") || NamedEventExists("SpaceSyncExiting");
+                mutex = CreateNamed("SpaceSyncSingleInstance");
+                if (!leaving)
+                    break;
+            }
+        }
+    }
+    if (mutex < 0)
+    {
+        if (!NamedEventExists("SpaceSyncSingleInstance"))
+            return true;
+        lighthouse::Note("second launch: another instance is running, bringing it to front");
+        SignalNamedEvent("SpaceSyncShowWindow");
+        return false;
+    }
+    g_instanceMutex = mutex;
+    g_showWindowEvent = CreateNamed("SpaceSyncShowWindow");
+    if (g_desktopPreview)
+    {
+        g_desktopMarker = CreateNamed("SpaceSyncDesktopInstance");
+        g_handoverEvent = CreateNamed("SpaceSyncHandover");
+    }
+    return true;
+}
+
+static void ReleaseInstance()
+{
+    for (int* s : { &g_showWindowEvent, &g_handoverEvent, &g_desktopMarker, &g_exitingMarker, &g_instanceMutex })
+    {
+        if (*s >= 0)
+            close(*s);
+        *s = -1;
+    }
+}
+
+static bool AutoLaunchInitialized()
+{
+    std::error_code error;
+    return std::filesystem::exists(folders::Config() / "autolaunch-initialized", error);
+}
+
+static void MarkAutoLaunchInitialized()
+{
+    std::ofstream(folders::Config() / "autolaunch-initialized");
+}
+
+static void ShowError(const char* text)
+{
+    fprintf(stderr, "%s\n", text);
+    lighthouse::Note(text);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SpaceSync", text, nullptr);
+}
 #endif
 
 static std::string ExeDirectory()
@@ -223,7 +371,7 @@ static std::string ExeDirectory()
     size_t slash = s.find_last_of("\\/");
     return slash == std::string::npos ? std::string(".") : s.substr(0, slash);
 #else
-    return ".";
+    return folders::Program().string();
 #endif
 }
 
@@ -460,14 +608,12 @@ int main(int argc, char** argv)
         }
     }
 
-#ifdef _WIN32
     if (!AcquireInstance())
     {
         if (!g_desktopPreview)
             vr::VR_Shutdown();
         return EXIT_SUCCESS;
     }
-#endif
     if (g_desktopPreview)
     {
         char note[160];
@@ -500,7 +646,6 @@ int main(int argc, char** argv)
             lighthouse::Note(ex.what());
         }
 
-#ifdef _WIN32
         if (!AutoLaunchInitialized() && OpenVRManifestInstalled(APP_KEY))
         {
             vr::EVRApplicationError autoErr = vr::VRApplications()->SetApplicationAutoLaunch(APP_KEY, true);
@@ -512,7 +657,6 @@ int main(int argc, char** argv)
             else
                 lighthouse::Note(vr::VRApplications()->GetApplicationsErrorNameFromEnum(autoErr));
         }
-#endif
     }
 
     try {
@@ -521,7 +665,7 @@ int main(int argc, char** argv)
             g_overlay->Create(vr::VROverlayType_Dashboard, APP_KEY, APP_NAME);
 
             std::string thumbnail_path = SDL_GetBasePath();
-            thumbnail_path += "\\icon.png";
+            thumbnail_path += "/icon.png";
             g_overlay->SetThumbnail(thumbnail_path);
 
             g_overlay->SetInputMethod(vr::VROverlayInputMethod_Mouse);
@@ -545,7 +689,7 @@ int main(int argc, char** argv)
 #ifdef _WIN32
         MessageBoxA(NULL, SDL_GetError(), APP_NAME, MB_OK);
 #else
-        printf("%s\n\n", SDL_GetError());
+        ShowError(SDL_GetError());
 #endif
         return EXIT_FAILURE;
     }
@@ -578,7 +722,7 @@ int main(int argc, char** argv)
         lighthouse::Note(ex.what());
         MessageBoxA(NULL, ex.what(), APP_NAME, MB_OK | MB_ICONERROR);
 #else
-        printf("%s\n\n", ex.what());
+        ShowError(ex.what());
 #endif
         return EXIT_FAILURE;
     }
@@ -635,6 +779,16 @@ int main(int argc, char** argv)
             g_handoverToVrInstance = true;
             g_ticking = false;
         }
+#else
+        if (Signaled(g_showWindowEvent) && !g_shutdownScreen)
+            g_imGuiWindow->ShowAndFocus();
+        if (Signaled(g_handoverEvent) && !g_shutdownScreen)
+        {
+            lighthouse::Note("handover requested by the SteamVR instance, closing desktop instance");
+            MarkExiting();
+            g_handoverToVrInstance = true;
+            g_ticking = false;
+        }
 #endif
 
         g_imGuiWindow->SetClosing(g_shutdownScreen);
@@ -653,7 +807,6 @@ int main(int argc, char** argv)
             }
         }
 
-#ifdef _WIN32
         if (g_ticking && g_desktopPreview && !g_desktopForced && !g_shutdownScreen)
         {
             static uint64_t lastVrProbe = 0;
@@ -671,6 +824,7 @@ int main(int argc, char** argv)
                 }
                 if (ready)
                 {
+#ifdef _WIN32
                     char exe[MAX_PATH] = {};
                     GetModuleFileNameA(nullptr, exe, MAX_PATH);
                     std::string dir = ExeDirectory();
@@ -683,6 +837,15 @@ int main(int argc, char** argv)
                     {
                         CloseHandle(pi.hProcess);
                         CloseHandle(pi.hThread);
+#else
+                    std::string exe = ExeDirectory() + "/SpaceSync";
+                    char handover[] = "-handover";
+                    char* const command[] = { exe.data(), handover, nullptr };
+                    pid_t pid = 0;
+                    MarkExiting();
+                    if (posix_spawn(&pid, exe.c_str(), nullptr, nullptr, command, environ) == 0)
+                    {
+#endif
                         lighthouse::Note("steamvr detected, handing over to a full-mode instance");
                         g_handoverToVrInstance = true;
                         g_ticking = false;
@@ -692,7 +855,6 @@ int main(int argc, char** argv)
                 }
             }
         }
-#endif
 
         while (!g_desktopPreview && vr::VRSystem() && vr::VRSystem()->PollNextEvent(&sys_event, sizeof(sys_event)))
         {
@@ -831,9 +993,7 @@ int main(int argc, char** argv)
     ImGui::DestroyContext();
 
     lighthouse::Note("main loop exited");
-#ifdef _WIN32
     MarkExiting();
-#endif
     if (!g_exitStandbyDone && !g_desktopForced && !g_handoverToVrInstance && CalCtx.basestationManagement && CalCtx.dynamicBasestationPower)
         lighthouse::PowerDownAllAndWait(ExitPowerMode(), 8000);
     lighthouse::Note("teardown");
@@ -842,19 +1002,27 @@ int main(int argc, char** argv)
     SDL_Quit();
     if (!g_desktopPreview)
         vr::VR_Shutdown();
-#ifdef _WIN32
     ReleaseInstance();
-#endif
 
     return 0;
 }
 
+#ifdef _WIN32
+static const std::string PathSeparator = "\\";
+#else
+static const std::string PathSeparator = "/";
+#endif
+
 static std::string SteamVRConfigDir()
 {
+#ifdef _WIN32
     const char* localAppData = getenv("LOCALAPPDATA");
     if (!localAppData)
         return {};
     std::ifstream in(std::string(localAppData) + "\\openvr\\openvrpaths.vrpath");
+#else
+    std::ifstream in(folders::Below("XDG_CONFIG_HOME", ".config") / "openvr/openvrpaths.vrpath");
+#endif
     if (!in)
         return {};
     std::stringstream buf;
@@ -906,7 +1074,11 @@ static std::string LowerCase(std::string s)
 static bool IsSpaceSyncManifestPath(const std::string& path)
 {
     std::string lower = LowerCase(path);
+#ifdef _WIN32
     const std::string tail = "spacesync\\manifest.vrmanifest";
+#else
+    const std::string tail = "spacesync/manifest.vrmanifest";
+#endif
     return lower.size() >= tail.size() && lower.compare(lower.size() - tail.size(), tail.size(), tail) == 0;
 }
 
@@ -919,8 +1091,8 @@ static int WriteManifestRegistration(bool install)
         return -2;
     }
 
-    std::string manifest = ExeDirectory() + "\\manifest.vrmanifest";
-    bool ok = EditJsonFile(config + "\\appconfig.json", [&](picojson::object& obj) {
+    std::string manifest = ExeDirectory() + PathSeparator + "manifest.vrmanifest";
+    bool ok = EditJsonFile(config + PathSeparator + "appconfig.json", [&](picojson::object& obj) {
         picojson::array paths;
         auto it = obj.find("manifest_paths");
         if (it != obj.end() && it->second.is<picojson::array>())
@@ -939,9 +1111,10 @@ static int WriteManifestRegistration(bool install)
 
     if (install)
     {
-        std::string dir = config + "\\vrappconfig";
-        CreateDirectoryA(dir.c_str(), NULL);
-        ok = EditJsonFile(dir + "\\" + APP_KEY + ".vrappconfig", [](picojson::object& obj) {
+        std::string dir = config + PathSeparator + "vrappconfig";
+        std::error_code error;
+        std::filesystem::create_directory(dir, error);
+        ok = EditJsonFile(dir + PathSeparator + APP_KEY + ".vrappconfig", [](picojson::object& obj) {
             obj["autolaunch"] = picojson::value(true);
             if (obj.find("last_launch_time") == obj.end())
                 obj["last_launch_time"] = picojson::value(std::string("0"));
@@ -963,7 +1136,7 @@ static int WriteActivateMultipleDrivers()
         fprintf(stderr, "SteamVR config directory not found\n");
         return -2;
     }
-    bool ok = EditJsonFile(config + "\\steamvr.vrsettings", [](picojson::object& obj) {
+    bool ok = EditJsonFile(config + PathSeparator + "steamvr.vrsettings", [](picojson::object& obj) {
         picojson::object section;
         auto it = obj.find("steamvr");
         if (it != obj.end() && it->second.is<picojson::object>())
@@ -998,9 +1171,6 @@ static auto HandleCommandLine(int argc, char** argv) -> void
         g_handoverLaunch = true;
         return;
     }
-
-    char cwd[1024] = { 0 };
-    _getcwd(cwd, sizeof(cwd));
 
     if (arg == "-openvrpath")
     {

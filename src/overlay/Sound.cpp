@@ -3,9 +3,14 @@
 
 #include "Sound.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
+#else
+#include "Folders.h"
+#include <SDL3/SDL.h>
+#endif
 
 #include <condition_variable>
 #include <cstdint>
@@ -38,11 +43,15 @@ namespace sound
 
 		std::string ExeDirectory()
 		{
+#ifdef _WIN32
 			char path[MAX_PATH] = {};
 			DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
 			std::string s(path, n);
 			size_t slash = s.find_last_of("\\/");
 			return slash == std::string::npos ? "." : s.substr(0, slash);
+#else
+			return folders::Program().string();
+#endif
 		}
 
 		uint32_t ReadU32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24); }
@@ -108,7 +117,7 @@ namespace sound
 				return it->second.empty() ? nullptr : &it->second;
 
 			std::vector<uint8_t>& buffer = cache[name];
-			std::ifstream file(soundDir + "\\sound\\" + name + ".wav", std::ios::binary);
+			std::ifstream file(soundDir + "/sound/" + name + ".wav", std::ios::binary);
 			if (file)
 			{
 				buffer.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -116,6 +125,31 @@ namespace sound
 			}
 			return buffer.empty() ? nullptr : &buffer;
 		}
+
+#ifndef _WIN32
+		// returns when the sound is over or Stop() was called
+		void PlayWav(const std::vector<uint8_t>& wav, uint64_t gen)
+		{
+			static const bool ready = SDL_InitSubSystem(SDL_INIT_AUDIO);
+			SDL_AudioSpec spec = {};
+			Uint8* samples = nullptr;
+			Uint32 size = 0;
+			if (!ready || !SDL_LoadWAV_IO(SDL_IOFromConstMem(wav.data(), wav.size()), true, &spec, &samples, &size))
+				return;
+			SDL_AudioStream* stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+			if (stream && SDL_PutAudioStreamData(stream, samples, (int)size) && SDL_FlushAudioStream(stream) && SDL_ResumeAudioStreamDevice(stream))
+			{
+				const uint64_t length = 1000ull * size / (SDL_AUDIO_FRAMESIZE(spec) * spec.freq);
+				const uint64_t start = SDL_GetTicks();
+				std::unique_lock<std::mutex> lock(mutex);
+				// with some time for a device that is slow to start
+				while (running && gen == generation && SDL_GetTicks() - start < length + 1000 && (SDL_GetTicks() - start < length || SDL_GetAudioStreamAvailable(stream) > 0))
+					wake.wait_for(lock, std::chrono::milliseconds(10));
+			}
+			SDL_DestroyAudioStream(stream);
+			SDL_free(samples);
+		}
+#endif
 
 		void WorkerLoop()
 		{
@@ -145,7 +179,11 @@ namespace sound
 						continue;
 				}
 
+#ifdef _WIN32
 				PlaySoundA(reinterpret_cast<LPCSTR>(wav->data()), nullptr, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
+#else
+				PlayWav(*wav, gen);
+#endif
 			}
 		}
 	}
@@ -170,7 +208,9 @@ namespace sound
 			queue.clear();
 		}
 		wake.notify_all();
+#ifdef _WIN32
 		PlaySoundA(nullptr, nullptr, 0);
+#endif
 		if (worker.joinable())
 			worker.join();
 	}
@@ -196,6 +236,8 @@ namespace sound
 	void Stop()
 	{
 		ClearQueue();
+#ifdef _WIN32
 		PlaySoundA(nullptr, nullptr, 0);
+#endif
 	}
 }

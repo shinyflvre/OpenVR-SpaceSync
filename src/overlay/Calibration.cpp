@@ -22,7 +22,16 @@
 
 #include <Dense>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <unistd.h>
+using std::max;
+using std::min;
+#endif
 
 #pragma comment(lib, "Version.lib")
 
@@ -723,6 +732,7 @@ void SendOneEuroParams()
 	}
 }
 
+#ifdef _WIN32
 static bool VersionStringContains(const std::vector<BYTE>& info, WORD language, WORD codepage, const wchar_t* field, const wchar_t* needle)
 {
 	wchar_t key[96];
@@ -736,12 +746,15 @@ static bool VersionStringContains(const std::vector<BYTE>& info, WORD language, 
 	return text.find(needle) != std::wstring::npos;
 }
 
+#endif
+
 static bool DetectOpenHouse()
 {
-	char runtime[MAX_PATH * 2] = {};
+	char runtime[4096] = {};
 	uint32_t needed = 0;
 	if (!vr::VR_GetRuntimePath(runtime, sizeof runtime, &needed) || !runtime[0])
 		return false;
+#ifdef _WIN32
 	std::string path = std::string(runtime) + "\\drivers\\lighthouse\\bin\\win64\\driver_lighthouse.dll";
 	int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
 	if (wide <= 0)
@@ -769,6 +782,21 @@ static bool DetectOpenHouse()
 	}
 	return VersionStringContains(info, 0x0409, 0x04b0, L"ProductName", L"openhouse") ||
 		VersionStringContains(info, 0x0409, 0x04b0, L"FileDescription", L"openhouse");
+#else
+	// there is no version in the file, but the driver names itself. Only read again when it was replaced
+	const std::filesystem::path path = std::filesystem::path(runtime) / "drivers/lighthouse/bin/linux64/driver_lighthouse.so";
+	std::error_code error;
+	const auto changed = std::filesystem::last_write_time(path, error);
+	static std::filesystem::file_time_type known;
+	static bool found = false;
+	if (error || changed == known)
+		return !error && found;
+	std::ifstream file(path, std::ios::binary);
+	const std::string content{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+	known = changed;
+	found = content.find("driver_openhouse") != std::string::npos;
+	return found;
+#endif
 }
 
 void UpdateOpenHouseDetection(double time)
@@ -1300,6 +1328,10 @@ static const std::string &ThisComputer()
 {
 	static const std::string name = []
 	{
+#ifndef _WIN32
+		char host[256] = {};
+		return std::string(gethostname(host, sizeof host - 1) || !host[0] ? "PC" : host);
+#else
 		wchar_t wide[MAX_COMPUTERNAME_LENGTH + 1] = {};
 		DWORD length = MAX_COMPUTERNAME_LENGTH + 1;
 		if (!GetComputerNameW(wide, &length))
@@ -1307,6 +1339,7 @@ static const std::string &ThisComputer()
 		char text[4 * (MAX_COMPUTERNAME_LENGTH + 1)] = {};
 		WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof text, nullptr, nullptr);
 		return std::string(text);
+#endif
 	}();
 	return name;
 }

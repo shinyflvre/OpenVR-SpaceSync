@@ -4,7 +4,12 @@
 #include "Configuration.h"
 #include "Localization.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include "Folders.h"
+#include <iterator>
+#endif
 
 #include <picojson.h>
 
@@ -417,6 +422,7 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	out << profilesV.serialize(true);
 }
 
+#ifdef _WIN32
 static void LogRegistryResult(LSTATUS result)
 {
 	char *message;
@@ -481,6 +487,37 @@ static void WriteRegistryKey(const char *name, const std::string &str)
 
 	RegCloseKey(hkey);
 }
+#else
+static const char *ProfileValue = "Config";
+static const char *LightSyncValue = "LightSync";
+static const char *RegistryKey = "";
+
+static std::string ReadRegistryValue(const char *, const char *name)
+{
+	std::ifstream file(folders::Config() / (std::string(name) + ".json"), std::ios::binary);
+	return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+}
+
+static std::string ReadRegistryKey()
+{
+	return ReadRegistryValue(RegistryKey, ProfileValue);
+}
+
+static void WriteRegistryKey(const char *name, const std::string &str)
+{
+	const std::filesystem::path path = folders::Config() / (std::string(name) + ".json");
+	std::filesystem::path fresh = path;
+	fresh += ".new";
+	std::ofstream file(fresh, std::ios::binary | std::ios::trunc);
+	file << str;
+	file.close();
+	std::error_code error;
+	if (file)
+		std::filesystem::rename(fresh, path, error);
+	if (!file || error)
+		std::cerr << "Could not save " << path << std::endl;
+}
+#endif
 
 void LoadProfile(CalibrationContext &ctx)
 {

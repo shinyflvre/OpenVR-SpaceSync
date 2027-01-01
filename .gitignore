@@ -51,6 +51,8 @@ bin/LICENSES
 bin/icon.png
 bin/manifest.vrmanifest
 bin/NOTICE.md
+bin/headset/
+bin/linux/
 
 
 # macOS

@@ -2,7 +2,13 @@
 
 #pragma once
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+using DWORD = unsigned int;
+using HANDLE = int;
+constexpr HANDLE INVALID_HANDLE_VALUE = -1;
+#endif
 
 #include "Protocol.h"
 
