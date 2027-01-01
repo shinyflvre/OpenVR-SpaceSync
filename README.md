@@ -22,31 +22,32 @@ It is a fork of Nyabsi's [OpenVR SpaceOverride](https://github.com/Nyabsi/OpenVR
 
 Both modes share the same calibration. Switching is one checkbox and does not require recalibration.
 
-## Light Sync (beta, Galaxy XR and Pimax Dream Air)
+## Light Sync (beta, Galaxy XR, Quest Pro and Pimax Dream Air)
 
 **Light Sync Driven** works like Follow SLAM HMD, but without a tracker on your head. The headset's own tracking cameras see the light of your base stations, and SpaceSync works out the alignment from that. There is nothing to calibrate: put the headset on, look around the room and wait until the circle says Aligned.
 
 What you need:
 
-* A Pimax Dream Air with SLAM tracking. No app and no pairing, just pick **Light Sync Driven**. The Dream Air SE should work the same way, but nobody has tested it yet.
+* One of these headsets. Want to add yours? See [LightSyncReadme.md](LightSyncReadme.md).
+  * A Pimax Dream Air with SLAM tracking, on Windows. No app and no pairing, just pick **Light Sync Driven**. The Dream Air SE should work the same way, but nobody has tested it yet.
+  * A rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR).
+  * A Quest Pro with Magisk and developer mode. SpaceSync installs its [module](App%20Module/Meta%20Quest%20Pro) for you. It uses the two side cameras and shortens every third picture of them to 0.5 ms while Light Sync runs. New, so far only tested in one real room.
 
-* Or a rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Other headsets are not supported yet. Want to add yours? See [LightSyncReadme.md](LightSyncReadme.md).
+* Base stations 2.0 or 1.0, SpaceSync finds out which ones you have. At least two of them should be in view of the headset now and then. 1.0 is new and only tested in a simulation and with a recording of three stations. If you have just two 1.0 stations, hold or wear a tracked device while it looks for them: they look the same to a camera, so it is the only way to tell which is which.
 
-* Base stations 2.0. At least two of them should be in view of the headset now and then.
+* Galaxy XR and Quest Pro: PC and headset in the same network. A Quest Pro is connected with a USB cable or wireless adb once for the setup.
 
-* Galaxy XR only: PC and headset in the same network. No cable needed.
+How to set it up on a Galaxy XR or Quest Pro:
 
-How to set it up on a Galaxy XR:
+1. Start SteamVR, open SpaceSync on the PC and pick **Light Sync Driven** in the settings.
 
-1. Start SteamVR and open SpaceSync on the PC.
+2. Quest Pro: connect the headset with a USB cable and press **Set up Quest Pro**. Allow USB debugging and root in the headset if it asks. This installs the module and pairs the headset, there is no app and no code.
 
-2. Open the SpaceSync app on the headset and press Start. Allow root access when KernelSU asks for it.
+3. Galaxy XR: open the SpaceSync app on the headset and press Start. Allow root access when KernelSU asks for it. Both sides show the same six digit code. Confirm it on the headset.
 
-3. Pick **Light Sync Driven** in SpaceSync. Both sides show the same six digit code. Confirm it on the headset.
+From then on SpaceSync connects by itself whenever the module or the app is running. While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off Light Sync** brings back the mode you used before.
 
-From then on SpaceSync connects by itself whenever the app is running. While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off Light Sync** brings back the mode you used before.
-
-The app never stores or sends camera images. Only the positions and times of light spots leave the headset, encrypted, and only to the PC you confirmed.
+Camera images are never stored or sent. Only the positions and times of light spots leave the headset, encrypted, and only to a PC you paired.
 
 ## How it compares
 
