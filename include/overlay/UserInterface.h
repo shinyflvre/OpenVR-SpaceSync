@@ -69,7 +69,6 @@ private:
 	void RenderSmoothing();
 	void RenderSettings();
 	void RenderLightSync(float designWidth);
-	void RenderHeadsetSetup(float designWidth);
 	void RenderFooter();
 	void RenderWizard();
 	void RenderConfirm();

@@ -32,7 +32,8 @@ typedef struct ssl_spot { float x, y; uint32_t flux; uint16_t area, sat; uint8_t
 typedef struct ssl_pong { uint64_t token; int64_t got_ns, sent_ns; } ssl_pong;
 typedef struct ssl_state { uint8_t cameras, reason; uint16_t fps_x10[8], hold_max_us, dropped, temperature_x10, battery; } ssl_state;
 typedef struct ssl_ping { uint64_t token; } ssl_ping;
-typedef struct ssl_want { uint8_t run, pad[3]; } ssl_want;
+/* flashes: there are base stations 1.0, some cameras need more gain for them */
+typedef struct ssl_want { uint8_t run, flashes, pad[2]; } ssl_want;
 typedef struct ssl_result { uint8_t state, hint; uint16_t known, confirmed, candidate; uint32_t age_ms[16]; } ssl_result;
 #pragma pack(pop)
 

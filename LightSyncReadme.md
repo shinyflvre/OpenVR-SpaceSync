@@ -59,6 +59,8 @@ Everything is in meters, seconds and radians, only `shortNs` and `longNs` are in
 | `longNs` | Frames with a longer exposure than this are ignored. |
 | `sweepArea` | How big a base station usually gets in a short frame, in pixels. Bigger spots still count, but much less. |
 | `glowArea`, `clearGlowArea` | A base station is at least this big in a long frame, in pixels. The second one is stricter and is used right after Light Sync found the alignment. |
+| `steadyShare` | A light that shows up in more than this share of the short frames is a lamp. Only needed if your cameras run almost in step with a base station, then it lights up in several short frames in a row. 0 turns it off. |
+| `glowBeside` | Only for very sensitive cameras that see a 2.0 station glow while its laser points beside the headset. How many times brighter the laser is at least. 0 turns it off. |
 | `spotNoise` | How exact the middle of a spot is. |
 | `lensNoise` | How exact the lens calibration is. |
 | `leastScale`, `mostScale` | Alignments with a `scale` outside of this range are thrown away. |
@@ -96,7 +98,8 @@ Take `App Module/GalaxyXR` as the example. Its [README](App%20Module/GalaxyXR/RE
 | `Shared/ss_spots.h` | Finds the bright spots in an image | Works for every 8 bit gray image |
 | `GalaxyXR/headset/reader.h` | Reads the cameras of the Galaxy XR | Has to be new |
 | `GalaxyXR/headset/ss_lens.h` | Lens calibration of the Galaxy XR | Has to be new if your calibration looks different |
-| `GalaxyXR/app` | The Android app | Works for other Android headsets with small changes |
+| `Meta Quest Pro/headset` | The same two files for the Quest Pro | A second example |
+| `GalaxyXR/app` | The Android app | The Galaxy XR and the Quest Pro share it. Works for other Android headsets with small changes |
 
 `include/shared/ss_link.h` is the protocol. Please don't change the structs, the PC and all headsets share them.
 

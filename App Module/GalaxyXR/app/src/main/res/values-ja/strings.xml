@@ -23,7 +23,7 @@
     <string name="holding" formatted="false">保持中</string>
     <string name="holding_hint" formatted="false">ベースステーションが見えません。アライメントは保持されています。</string>
     <string name="root" formatted="false">root 権限が必要です</string>
-    <string name="root_hint" formatted="false">KernelSU で root アクセスを許可してください。</string>
+    <string name="root_hint" formatted="false">KernelSU または Magisk で root アクセスを許可してください。</string>
     <string name="module" formatted="false">プログラムがありません</string>
     <string name="module_hint" formatted="false">SpaceSync アプリをもう一度インストールしてください。</string>
     <string name="firmware" formatted="false">未対応</string>

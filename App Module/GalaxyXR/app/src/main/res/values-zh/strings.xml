@@ -23,7 +23,7 @@
     <string name="holding" formatted="false">保持中</string>
     <string name="holding_hint" formatted="false">视野内没有基站。对齐已保持。</string>
     <string name="root" formatted="false">需要 root 权限</string>
-    <string name="root_hint" formatted="false">请在 KernelSU 中允许 root 访问。</string>
+    <string name="root_hint" formatted="false">请在 KernelSU 或 Magisk 中允许 root 访问。</string>
     <string name="module" formatted="false">缺少程序</string>
     <string name="module_hint" formatted="false">请重新安装 SpaceSync 应用。</string>
     <string name="firmware" formatted="false">不支持</string>

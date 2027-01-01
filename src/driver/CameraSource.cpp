@@ -171,7 +171,6 @@ namespace camera
 		{
 			std::lock_guard<std::mutex> lock(pairMutex);
 			secret = config.secret;
-			own = CameraLink::publicKey(secret);
 			paired = config.paired;
 			lastAddress = config.lastAddress;
 		}
@@ -259,20 +258,6 @@ namespace camera
 			std::filesystem::remove(folder / (KeyName(k) + ".txt"), error);
 		savePairs();
 		LOG("Light Sync: %zu headset(s) forgotten", known.size());
-		restartLink();
-	}
-
-	void Source::trust(const Key& headset)
-	{
-		{
-			std::lock_guard<std::mutex> lock(pairMutex);
-			std::erase(paired, headset);
-			if (paired.size() >= MaxPaired)
-				paired.erase(paired.begin());
-			paired.push_back(headset);
-		}
-		savePairs();
-		LOG("Light Sync: headset paired over adb");
 		restartLink();
 	}
 
@@ -802,6 +787,7 @@ namespace camera
 			LOG("Light Sync: %d base stations 1.0 and %d base stations 2.0", flashing, turning);
 		loggedFlashing = flashing;
 		loggedTurning = turning;
+		link.haveFlashing(flashing > 0);
 		solver->stations(list.data(), static_cast<int>((std::min)(list.size(), static_cast<size_t>(maxStations))));
 	}
 
@@ -1007,7 +993,6 @@ namespace camera
 		snprintf(out.address, sizeof out.address, "%s", l.address.c_str());
 		snprintf(out.code, sizeof out.code, "%s", l.code.c_str());
 		snprintf(out.firmware, sizeof out.firmware, "%s", l.firmware.c_str());
-		memcpy(out.ownKey, own.data(), sizeof out.ownKey);
 		out.found = 0;
 		for (const FoundHeadset& f : l.found)
 		{

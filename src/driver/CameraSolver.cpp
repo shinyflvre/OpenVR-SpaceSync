@@ -34,7 +34,7 @@ namespace camera
 		constexpr double settledFor = 60.0, rivalPause = 15.0, rivalLasts = 60.0;
 
 		constexpr int64_t latestStart = 4000000000000000000;
-		constexpr int ringSize = 17, ringMiddle = 8;
+		constexpr int ringSize = 17, ringMiddle = 8, ringBefore = 32;
 		constexpr int maxHeads = 1024, maxWaiting = 512, framesPerStep = 24;
 		constexpr int maxSights = 2400, maxSearchSights = 220, maxSightsPerFrame = 8;
 		constexpr int maxDevices = 16, maxDeviceSamples = 40;
@@ -287,7 +287,7 @@ namespace camera
 			Matrix rotation;
 			Vector position, turnRate, velocity, ray, lens, direction, origin;
 			int cell = 0;
-			float area = 0;
+			float area = 0, flux = 0;
 			bool twin = false;
 		};
 
@@ -1205,6 +1205,7 @@ namespace camera
 		void drain();
 		void takeShot(const WaitingFrame& frame);
 		void judgeShot(int slot);
+		bool besideLaser(const std::deque<Shot>& ring, const Sight& s) const;
 		void watchVisibility(const Shot& shot, int slot);
 
 		double angleTo(const Estimate& e, const Node& node, const Matrix& turned, const Vector& origin, const Vector& direction, int k) const;
@@ -2539,6 +2540,7 @@ namespace camera
 				s.origin = p + s.rotation * (s.lens - (aligned ? current.head : constants.head));
 				s.evidence = spot.area > profile.sweepArea && !flashes() ? -2.5 : 0.5;
 				s.area = spot.area;
+				s.flux = static_cast<float>(spot.flux);
 				s.cell = frame.slot * 49 + std::clamp(static_cast<int>(spot.y * 7 / lens.height), 0, 6) * 7 + std::clamp(static_cast<int>(spot.x * 7 / lens.width), 0, 6);
 				shot.sights.push_back(s);
 			}
@@ -2548,7 +2550,7 @@ namespace camera
 		crowd += 0.004 * (static_cast<double>(frame.spots.size()) - crowd);
 		std::deque<Shot>& ring = rings[frame.slot];
 		ring.push_back(std::move(shot));
-		if (ring.size() > static_cast<size_t>(ringSize))
+		if (ring.size() > static_cast<size_t>(ringSize + (profile.glowBeside > 0 ? ringBefore : 0)))
 			ring.pop_front();
 		judgeShot(frame.slot);
 	}
@@ -2578,19 +2580,31 @@ namespace camera
 		}
 	}
 
+	bool Solver::Core::besideLaser(const std::deque<Shot>& ring, const Sight& s) const
+	{
+		for (const Shot& other : ring)
+			for (const Sight& o : other.sights)
+				if (o.flux > profile.glowBeside * s.flux && dot(o.direction, s.direction) > std::cos(std::min(4.0 * degree, 0.7 * degree + length(o.position - s.position) / 1.2)))
+					return true;
+		return false;
+	}
+
 	void Solver::Core::judgeShot(int slot)
 	{
 		std::deque<Shot>& ring = rings[slot];
 		if (ring.size() < static_cast<size_t>(ringMiddle) + 1)
 			return;
-		const size_t middle = ring.size() - 1 - ringMiddle;
+		const size_t middle = ring.size() - 1 - ringMiddle, first = ring.size() - std::min(ring.size(), static_cast<size_t>(ringSize));
+		const bool halo = profile.glowBeside > 0 && !flashes();
 		Shot& shot = ring[middle];
 		std::vector<const Sight*> fresh;
 		for (Sight& s : shot.sights)
 		{
+			if (halo && besideLaser(ring, s))
+				continue;
 			int looked = 0, seen = 0;
 			double moved = length(s.velocity);
-			for (size_t j = 0; j < ring.size(); j++)
+			for (size_t j = first; j < ring.size(); j++)
 			{
 				if (j == middle)
 					continue;
@@ -2599,7 +2613,7 @@ namespace camera
 				looked++;
 				for (const Sight& o : ring[j].sights)
 				{
-					if (dot(o.direction, s.direction) > least)
+					if (dot(o.direction, s.direction) > least && !(halo && s.flux > profile.glowBeside * o.flux))
 					{
 						seen++;
 						break;
@@ -2609,7 +2623,7 @@ namespace camera
 			double steady = std::lgamma(looked + 1.0) - std::lgamma(seen + 1.0) - std::lgamma(looked - seen + 1.0) + seen * std::log(0.03) + (looked - seen) * std::log(0.97);
 			if (flashes())
 				s.evidence -= seen > mostSteady * looked ? 5.0 : 0.0;
-			else
+			else if (seen > profile.steadyShare * looked || steady + std::log(looked + 1.0) > 0)
 				s.evidence += steady + std::log(looked + 1.0);
 			if (s.evidence > keepEvidence)
 				fresh.push_back(&s);

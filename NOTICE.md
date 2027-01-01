@@ -36,9 +36,9 @@ Starting point was OpenVR-SpaceOverride commit `6604e42`. Since then:
 - App Module/GalaxyXR: the headset app and its camera reader. How to reach the Galaxy XR tracking
   cameras was learned from koshisan's QuestLHSync pull request #62 (MIT). The code here is our own.
 - App Module/Shared: the part of the headset program that is the same for all headsets.
-- App Module/Meta Quest Pro: the module and the camera reader for the Quest Pro. Which buffers the
-  side cameras use, the meaning of the calibration file and the infrared lens factor were learned
-  from LHSync by CreoleVR (https://github.com/LHSync/LHSync, MIT).
+- App Module/Meta Quest Pro: the camera reader for the Quest Pro. Which buffers the side cameras
+  use, the meaning of the calibration file and the infrared lens factor were learned from LHSync
+  by CreoleVR (https://github.com/LHSync/LHSync, MIT).
 
 Every source file I touched or added in src and include has a "Modified by" or "Added by" line under
 its SPDX header. Everything in App Module is new and AGPL-3.0 as well.

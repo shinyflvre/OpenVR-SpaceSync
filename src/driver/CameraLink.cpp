@@ -251,6 +251,7 @@ namespace camera
 		std::thread thread;
 		std::atomic<bool> quit{ false };
 		std::atomic<bool> want{ false };
+		std::atomic<bool> flashing{ false };
 		std::atomic<bool> pairing{ false };
 #ifdef _WIN32
 		WSAEVENT wake = WSA_INVALID_EVENT;
@@ -807,11 +808,12 @@ namespace camera
 				pingSent[token % pingSent.size()] = Now();
 				tell(SSL_PING, &p, sizeof p);
 			}
-			int run = want ? 1 : 0;
+			const int run = (want ? 1 : 0) | (flashing ? 2 : 0);
 			if (run != wantSent)
 			{
 				ssl_want w{};
-				w.run = static_cast<uint8_t>(run);
+				w.run = static_cast<uint8_t>(run & 1);
+				w.flashes = static_cast<uint8_t>(run >> 1);
 				tell(SSL_WANT, &w, sizeof w);
 				wantSent = run;
 			}
@@ -1041,6 +1043,11 @@ namespace camera
 	void CameraLink::wantCameras(bool want)
 	{
 		impl->want = want;
+	}
+
+	void CameraLink::haveFlashing(bool flashing)
+	{
+		impl->flashing = flashing;
 	}
 
 	void CameraLink::setResult(const ssl_result& result)

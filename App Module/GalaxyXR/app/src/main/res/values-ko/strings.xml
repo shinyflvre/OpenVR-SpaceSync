@@ -23,7 +23,7 @@
     <string name="holding" formatted="false">유지 중</string>
     <string name="holding_hint" formatted="false">보이는 베이스스테이션이 없습니다. 정렬은 유지됩니다.</string>
     <string name="root" formatted="false">루트 권한 필요</string>
-    <string name="root_hint" formatted="false">KernelSU에서 루트 접근을 허용하세요.</string>
+    <string name="root_hint" formatted="false">KernelSU 또는 Magisk에서 루트 접근을 허용하세요.</string>
     <string name="module" formatted="false">프로그램 없음</string>
     <string name="module_hint" formatted="false">SpaceSync 앱을 다시 설치하세요.</string>
     <string name="firmware" formatted="false">지원되지 않음</string>

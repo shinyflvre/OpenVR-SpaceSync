@@ -187,8 +187,6 @@ namespace protocol
 		LightSyncRealign,
 		LightSyncForget,
 		LightSyncConnect,
-		// the headset in key was paired over adb
-		LightSyncTrust,
 	};
 
 	struct SetLightSync
@@ -203,7 +201,6 @@ namespace protocol
 		double floorHeight;
 		char address[16];
 		char computerName[32];
-		uint8_t key[32];
 	};
 
 	struct LightSyncHeadset
@@ -240,7 +237,6 @@ namespace protocol
 		char address[16];
 		char code[8];
 		char firmware[32];
-		uint8_t ownKey[32];
 		uint32_t found;
 		LightSyncHeadset headsets[MaxLightSyncHeadsets];
 	};

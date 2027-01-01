@@ -35,14 +35,6 @@ cp dev-resources/driver/driver.vrdrivermanifest "$out/driver/"
 cp -r dev-resources/driver/resources "$out/driver/"
 install -s -m 755 "$build/driver_spacesync.so" "$out/driver/bin/linux64/"
 
-quest="App Module/Meta Quest Pro/build"
-if [ -f "$quest/SpaceSync-QuestPro.zip" ]; then
-	mkdir -p "$out/headset"
-	cp "$quest/SpaceSync-QuestPro.zip" "$quest/module/module.prop" "$out/headset/"
-else
-	echo "[build] WARNING: the Quest Pro module is not built, setting up a Quest Pro will not work. See App Module/Meta Quest Pro"
-fi
-
 tar -czf bin/linux/SpaceSync-Linux.tar.gz -C bin/linux SpaceSync
 echo "[build] OK: bin/linux/SpaceSync-Linux.tar.gz"
 

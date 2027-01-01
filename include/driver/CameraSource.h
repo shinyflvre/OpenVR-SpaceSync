@@ -40,7 +40,6 @@ namespace camera
 		void connectTo(const std::string& address);
 		void realign();
 		void forget();
-		void trust(const Key& headset);
 		void stations(const std::vector<Station>& list);
 		void useLocalCameras();
 		void status(protocol::LightSyncStatus& out) const;
@@ -170,7 +169,6 @@ namespace camera
 
 		std::mutex pairMutex;
 		Key secret{};
-		Key own{};
 		std::vector<Key> paired;
 		std::string lastAddress;
 

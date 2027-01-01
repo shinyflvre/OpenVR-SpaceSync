@@ -127,6 +127,7 @@ namespace camera
 		void connectTo(const std::string& address);
 		void allowPairing(bool allow);
 		void wantCameras(bool want);
+		void haveFlashing(bool flashing);
 		void setResult(const ssl_result& result);
 		LinkStatus status() const;
 

@@ -42,7 +42,6 @@ add_executable(SpaceSync
     "src/overlay/ImGuiWindow.cpp"
     "src/overlay/Calibration.cpp"
     "src/overlay/Configuration.cpp"
-    "src/overlay/HeadsetSetup.cpp"
     "src/overlay/IPCClient.cpp"
     "src/overlay/UserInterface.cpp"
     "src/overlay/Theme.cpp"
@@ -90,7 +89,7 @@ target_link_libraries(SpaceSync
 )
 
 if (WIN32)
-    target_link_libraries(SpaceSync PRIVATE winmm windowsapp bcrypt urlmon shell32 ole32)
+    target_link_libraries(SpaceSync PRIVATE winmm windowsapp)
     set_target_properties(SpaceSync PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_options(SpaceSync PRIVATE "/ENTRY:mainCRTStartup")
     target_compile_options(SpaceSync PRIVATE "/utf-8")

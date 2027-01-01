@@ -513,12 +513,6 @@ void ServerTrackedDeviceProvider::SetLightSync(const protocol::SetLightSync& cmd
 				cameraSource->forget();
 			else if (cmd.command == protocol::LightSyncConnect)
 				cameraSource->connectTo(std::string(cmd.address, strnlen(cmd.address, sizeof cmd.address)));
-			else if (cmd.command == protocol::LightSyncTrust)
-			{
-				camera::Key headset;
-				memcpy(headset.data(), cmd.key, headset.size());
-				cameraSource->trust(headset);
-			}
 		}
 	}
 }

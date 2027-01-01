@@ -279,15 +279,17 @@ static void QuestCalibration(char *out, size_t size)
 
 static int LoadQuestLenses(const char *path)
 {
-	ql_lens l[RQ_CAMERAS];
+	ql_lens l[RQ_CAMERAS] = { 0 };
 	size_t n;
 	char *text = ReadAll(path, &n, 16 << 20);
 	lensCount = 0;
-	int found = text ? ql_load(text, n, l, RQ_CAMERAS) : 0;
+	int found = text ? ql_load(text, n, l, RQ_CAMERAS) : 0, side = 0;
 	free(text);
-	if (found != RQ_CAMERAS || l[0].w != l[1].w || l[0].h != l[1].h) { Log("%d side cameras in %s", found, path); return 0; }
-	rq_width = l[0].w;
-	rq_height = l[0].h;
+	while (side < found && !l[side].front) side++;
+	if (side != 2 || l[0].w != l[1].w || l[0].h != l[1].h) { Log("%d side cameras in %s", side, path); found = 0; }
+	else if (found != 4 || l[2].w != l[3].w || l[2].h != l[3].h) { Log("%d front cameras in %s, only the side ones are used", found - side, path); found = 2; }
+	rq_groupCount = found / 2;
+	for (int c = 0; c < found; c += 2) { rq_groups[c / 2].w = l[c].w; rq_groups[c / 2].h = l[c].h; }
 	for (int c = 0; c < found; c++) {
 		ssl_camera *o = &lenses[c];
 		o->id = (uint8_t)(c + 1);
@@ -304,7 +306,8 @@ static int LoadQuestLenses(const char *path)
 		}
 		lensCount++;
 	}
-	return 1;
+	for (int c = 0; c < RQ_CAMERAS; c++) free(l[c].fine);
+	return found > 0;
 }
 
 static void Property(const char *name, char *out, size_t n)
@@ -465,8 +468,10 @@ static void Receive(Link *l, const uint8_t *m, uint32_t n)
 		memcpy(&p.token, m, 8);
 		p.sent_ns = ss_boot();
 		TellType(l, SSL_PONG, &p, sizeof p);
-	} else if (h.type == SSL_WANT) wanted = m[0] == 1;
-	else if (h.type == SSL_RESULT) { memcpy(&result, m, sizeof result); resultFresh = 1; }
+	} else if (h.type == SSL_WANT) {
+		wanted = m[0] == 1;
+		if (rq_faint) *rq_faint = m[1] == 1;
+	} else if (h.type == SSL_RESULT) { memcpy(&result, m, sizeof result); resultFresh = 1; }
 }
 
 static void Hear(Link *l)
@@ -850,6 +855,17 @@ static int Tool(const char *order, const char *value)
 	return any ? 0 : 6;
 }
 
+/* a service from an older installation makes room for the app */
+static void TakeOver(void)
+{
+	static const char order[] = "{\"cmd\":\"quit\"}\n";
+	struct sockaddr_un a;
+	socklen_t n = ControlName(&a);
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd >= 0 && !connect(fd, (struct sockaddr *)&a, n) && Owner(fd) && write(fd, order, sizeof order - 1) > 0) Log("the service makes room for the app");
+	if (fd >= 0) close(fd);
+}
+
 static int FromHex(const char *text, uint8_t key[32])
 {
 	if (strlen(text) != 64 || strspn(text, "0123456789abcdef") != 64) return 0;
@@ -979,6 +995,7 @@ int main(int argc, char **argv)
 		fcntl(1, F_SETFL, fcntl(1, F_GETFL) | O_NONBLOCK);
 	}
 	if (!LoadKeys()) { static const char text[] = "{\"protocol\":1,\"state\":\"error\",\"reason\":\"module\"}\n"; Print(text, sizeof text - 1); Flush(); return 3; }
+	if (!service) TakeOver();
 	int listening = Listen();
 	for (int i = 0; !listening && !leave && i < 30; i++) { usleep(200000); listening = Listen(); }
 	if (!listening) { static const char text[] = "{\"protocol\":1,\"state\":\"error\",\"reason\":\"busy\"}\n"; Print(text, sizeof text - 1); Flush(); return 4; }
@@ -987,6 +1004,8 @@ int main(int argc, char **argv)
 	if (headsetType == SSL_QUEST_PRO) {
 		if (!profile[0]) QuestCalibration(profile, sizeof profile);
 		LoadQuestLenses(profile);
+		void *shared = mmap(NULL, sizeof *rq_faint, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+		if (shared != MAP_FAILED) rq_faint = shared;
 	} else LoadLenses(profile[0] ? profile : "/mnt/vendor/efs/device_profile.textproto");
 	Health();
 	Log("SpaceSync " BUILD " on %s %s, %d lenses, %d paired", model, firmware, lensCount, knownCount);

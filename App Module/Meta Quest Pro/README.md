@@ -1,50 +1,17 @@
 # SpaceSync for Quest Pro
 
-The headset side of Light Sync for the Quest Pro, as a Magisk module. It starts with the headset and reads the two side cameras while SpaceSync on your PC asks for it. Only the positions and times of the base station lights are sent. Camera images are never saved or sent.
+The camera part of Light Sync for the Quest Pro. Only the positions and times of the base station lights are sent to your PC. Camera images are never saved or sent.
 
-Needs a Quest Pro with Magisk.
+Needs a rooted Quest Pro with Magisk.
 
-* `module` is the Magisk module.
-* `headset` is the part of the program that reads the cameras of this headset.
-* The program itself is the same one the Galaxy XR uses, in `../Shared`.
-* There is no app. SpaceSync on the PC installs the module and pairs with it over adb.
+The Quest Pro uses the same app as the Galaxy XR. Build and install it like it says in [../GalaxyXR](../GalaxyXR), the app finds out on which headset it runs. `headset` has the two files that only the Quest Pro needs:
 
-## Build
-
-You need the Android NDK and Python 3.
-
-```
-NDK=/path/to/ndk ./build.sh
-```
-
-The module lands in `build/SpaceSync-QuestPro.zip`. `build.bat` packs it into the installer of the PC app if it is there.
-
-## Install
-
-Use **Set up Quest Pro** in SpaceSync, or do the same by hand:
-
-```
-adb push build/SpaceSync-QuestPro.zip /data/local/tmp/
-adb shell "su -c 'magisk --install-module /data/local/tmp/SpaceSync-QuestPro.zip'"
-```
-
-Then restart the headset. The button starts the module right away, so it does not need the restart.
-
-## Pairing
-
-The module only takes PCs that were paired over adb, all others are refused. The PC hands over its public key and gets the one of the headset:
-
-```
-spacesyncd --pair <public key of the PC as 64 hex digits>
-```
-
-These need root as well:
-
-* `spacesyncd --status` prints what the module is doing.
-* `spacesyncd --log` prints its log. **Save headset log** in SpaceSync does the same.
-* `spacesyncd --quit` stops it until the next restart.
+* `quest_reader.h` reads the cameras.
+* `quest_lens.h` reads the lens calibration of the headset.
 
 LHSync has to be off on the PC, SpaceSync does not align while its driver is loaded.
+
+If you used the old Magisk module, remove it in Magisk. As long as it is there the app stops it when you press Start.
 
 ## How it reads the cameras
 
@@ -52,6 +19,10 @@ The sensors service of the headset holds the camera buffers and Android has no w
 
 The time of every picture comes from the camera trace events of the kernel, in a trace instance of its own that is removed afterwards. Every third picture is a short exposure, about 12 per second for each camera, and only those are used.
 
-The headset takes those with 5 ms, which is too long. While the PC wants the cameras, the program asks the camera controller (`/dev/syncboss0`) for 0.5 ms for that picture of the two side cameras, 40 times per second. The other pictures and the front cameras stay as they are. The headset sends its own values all the time, so they are back within a tenth of a second when the program stops. Every picture is checked, and one that was still too long is not used.
+The headset takes those with 5 ms, which is too long. While the PC wants the cameras, the program asks the camera controller (`/dev/syncboss0`) for 0.5 ms for that picture, 40 times per second. The other pictures stay as they are. The headset sends its own values all the time, so they are back within a tenth of a second when the program stops. Every picture is checked, and one that was still too long is not used.
 
-Twelve short pictures per second are less than on the Galaxy XR, so the first alignment takes longer.
+## The two kinds of cameras
+
+The front cameras see much less infrared light than the side cameras, so they get the highest gain (240).
+
+The side cameras are so sensitive that a base station 2.0 glows in them while its laser still points up to 25 degrees beside the headset. With a low gain (16) the laser is at least four times brighter than that glow, and the PC can tell them apart. Base stations 1.0 are weaker and have no such glow. If the PC has some, the side cameras get the high gain too.
