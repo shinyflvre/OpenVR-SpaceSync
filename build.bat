@@ -136,6 +136,14 @@ if not exist "%ROOT%\bin\sound" mkdir "%ROOT%\bin\sound"
 copy /Y "%ROOT%\src\sound\*.wav"               "%ROOT%\bin\sound\" >nul || goto :fail
 if not exist "%ROOT%\bin\images" mkdir "%ROOT%\bin\images"
 copy /Y "%ROOT%\resources\Basestation 2.0\*.png" "%ROOT%\bin\images\" >nul || goto :fail
+set "QUEST=%ROOT%\App Module\Meta Quest Pro\build"
+if exist "%QUEST%\SpaceSync-QuestPro.zip" (
+    if not exist "%ROOT%\bin\headset" mkdir "%ROOT%\bin\headset"
+    copy /Y "%QUEST%\SpaceSync-QuestPro.zip"  "%ROOT%\bin\headset\" >nul || goto :fail
+    copy /Y "%QUEST%\module\module.prop"      "%ROOT%\bin\headset\" >nul || goto :fail
+) else (
+    echo [build] WARNING: the Quest Pro module is not built, setting up a Quest Pro will not work. See App Module\Meta Quest Pro
+)
 if not exist "%ROOT%\bin\openvr_api.dll" (
     REM fall back to the OpenVR submodule's redistributable if bin\ does not have it
     copy /Y "%ROOT%\3rdparty\OpenVR\bin\win64\openvr_api.dll" "%ROOT%\bin\" >nul || goto :fail

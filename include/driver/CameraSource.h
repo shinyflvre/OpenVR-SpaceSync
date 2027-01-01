@@ -40,6 +40,7 @@ namespace camera
 		void connectTo(const std::string& address);
 		void realign();
 		void forget();
+		void trust(const Key& headset);
 		void stations(const std::vector<Station>& list);
 		void useLocalCameras();
 		void status(protocol::LightSyncStatus& out) const;
@@ -111,6 +112,7 @@ namespace camera
 
 		bool loadPairs(LinkConfig& config);
 		void savePairs();
+		void restartLink();
 
 		Exchange& exchange;
 		CameraLink link;
@@ -164,9 +166,11 @@ namespace camera
 		StationLayout given;
 		State loggedState = State::Searching;
 		double loggedForecast = -1.0;
+		int loggedFlashing = 0, loggedTurning = 0;
 
 		std::mutex pairMutex;
 		Key secret{};
+		Key own{};
 		std::vector<Key> paired;
 		std::string lastAddress;
 

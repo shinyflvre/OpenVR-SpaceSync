@@ -40,14 +40,19 @@ target_link_libraries(ImGui PUBLIC SDL3::SDL3 vulkan OpenVR::API)
 
 add_library(Eigen INTERFACE)
 
-target_include_directories(Eigen INTERFACE ${Eigen_ROOT})
+target_include_directories(Eigen SYSTEM INTERFACE ${Eigen_ROOT})
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
+    # this version of Eigen has a template that newer compilers refuse even when it is not used
+    target_compile_options(Eigen INTERFACE -Wno-template-body)
+endif()
 
 # TODO replace PicoJSON with different impl
 add_library(PicoJSON INTERFACE)
 
 target_include_directories(PicoJSON INTERFACE ${PicoJson_ROOT})
 
-# TODO replace MinHook with rtmp or other library when targeting Linux :p
+# Windows only, on Linux the table of the object is changed instead
+if (WIN32)
 add_library(MinHook STATIC
     ${MinHook_ROOT}/src/hde/hde32.c
 	${MinHook_ROOT}/src/hde/hde64.c
@@ -57,7 +62,9 @@ add_library(MinHook STATIC
 )
 
 target_include_directories(MinHook PUBLIC ${MinHook_ROOT}/include)
+endif()
 
 add_library(Monocypher STATIC ${thirdparty_ROOT}/Monocypher/monocypher.c)
+set_target_properties(Monocypher PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(Monocypher PUBLIC ${thirdparty_ROOT}/Monocypher)

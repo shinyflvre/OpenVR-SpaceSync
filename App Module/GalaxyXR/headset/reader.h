@@ -132,7 +132,7 @@ static int rd_guard(int64_t begin)
 	return 0;
 }
 
-static void rd_prepare(int out)
+static void rd_signals(int out)
 {
 	rd_out = out;
 	signal(SIGPIPE, SIG_IGN);
@@ -143,6 +143,11 @@ static void rd_prepare(int out)
 	for (int i = 0; i < 5; i++) signal(crash[i], rd_crash);
 	prctl(PR_SET_PDEATHSIG, SIGTERM);
 	if (getppid() == 1) _exit(0);
+}
+
+static void rd_prepare(int out)
+{
+	rd_signals(out);
 	for (int i = 0; i < 2; i++) {
 		rd_pairs[i].frames = mmap(NULL, 3 * sizeof(rd_frame), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (rd_pairs[i].frames == MAP_FAILED) _exit(RD_MISSING);

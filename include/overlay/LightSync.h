@@ -5,6 +5,8 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <string>
 
@@ -30,6 +32,7 @@ struct LightSync
 	double lastListening = -1e9;
 	uint32_t command = protocol::LightSyncNothing;
 	std::string address;
+	std::array<uint8_t, 32> key{};
 	protocol::LightSyncStatus status = {};
 
 	bool connected() const { return known && status.listening && status.link == Connected; }
@@ -51,6 +54,18 @@ struct LightSync
 			enabled = false;
 		active = false;
 		unsaved = true;
+	}
+
+	// the driver tells its key as soon as it listens
+	bool hasKey() const
+	{
+		return known && status.listening && std::any_of(status.ownKey, status.ownKey + sizeof status.ownKey, [](uint8_t b) { return b != 0; });
+	}
+
+	void trust(const std::array<uint8_t, 32>& headset)
+	{
+		key = headset;
+		command = protocol::LightSyncTrust;
 	}
 
 	void forget()
@@ -109,6 +124,7 @@ struct LightSync
 		r.compare = compare && enabled;
 		r.allowPairing = enabled && !paired;
 		r.command = command;
+		std::copy(key.begin(), key.end(), r.key);
 		std::strncpy(r.address, address.c_str(), sizeof r.address - 1);
 		std::strncpy(r.computerName, computerName.c_str(), sizeof r.computerName - 1);
 		command = protocol::LightSyncNothing;

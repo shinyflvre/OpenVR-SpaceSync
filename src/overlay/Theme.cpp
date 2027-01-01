@@ -66,9 +66,19 @@ namespace ui
 
 		const float base = FontPx(13.0f);
 
+#ifdef _WIN32
 		const char* jaCandidates[] = { "C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\meiryo.ttc" };
 		const char* scCandidates[] = { "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\msyhl.ttc", "C:\\Windows\\Fonts\\simhei.ttf" };
 		const char* koCandidates[] = { "C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\malgunsl.ttf" };
+#else
+		// one file with all three languages. SteamVR starts the app in a container that has the fonts of the system in /run/host
+		const char* jaCandidates[] = {
+			"/run/host/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+			"/run/host/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+			"/run/host/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc" };
+		const char* scCandidates[] = { "" };
+		const char* koCandidates[] = { "" };
+#endif
 		const char* jaFont = nullptr;
 		const char* scFont = nullptr;
 		const char* koFont = nullptr;

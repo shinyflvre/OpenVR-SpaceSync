@@ -31,7 +31,11 @@ static auto OpenVRManifestInstalled(const char* appKey) -> bool
 
 static auto OpenVRManifestInstall(const std::string& directory) -> void
 {
+#ifdef _WIN32
     std::string manifestPath = directory + "\\manifest.vrmanifest";
+#else
+    std::string manifestPath = directory + "/manifest.vrmanifest";
+#endif
 
     vr::EVRApplicationError result = vr::VRApplications()->AddApplicationManifest(manifestPath.data());
     if (result > vr::VRApplicationError_None)

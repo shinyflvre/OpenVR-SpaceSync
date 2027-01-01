@@ -147,4 +147,4 @@ The log on the PC is `steamapps\common\SteamVR\spacesync_driver.log` in your Ste
 
 4. Make a recording. Create the folder `%LOCALAPPDATA%\SpaceSync\cameras\record` and restart SteamVR. The driver then writes a text file with spots, poses and times, no images. It gets big, so delete the folder afterwards.
 
-Only base stations 2.0 work.
+Base stations 2.0 are told apart by the speed of their rotors. All 1.0 stations turn at 120 Hz, so SpaceSync tells them apart by their places. All of them flash at the same moment, 120 times a second, and look bigger then. That proves that a light is a base station. Three stations whose places fit clearly are taken without it. The driver sets `flash` for a station with the mode A, B or C. OpenHouse gives numbers to 1.0 stations too, so with OpenHouse the model that SteamVR reports decides.

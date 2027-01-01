@@ -8,8 +8,12 @@
 #include <set>
 #include <mutex>
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <atomic>
+#endif
 
 class ServerTrackedDeviceProvider;
 
@@ -25,6 +29,14 @@ public:
 private:
 	void HandleRequest(const protocol::Request &request, protocol::Response &response);
 
+#ifndef _WIN32
+	void Serve();
+
+	std::thread mainThread;
+	std::atomic<bool> stop{ false };
+	int wake = -1;
+	int listener = -1;
+#else
 	struct PipeInstance
 	{
 		OVERLAPPED overlap; // Used by the API
@@ -50,6 +62,7 @@ private:
 
 	std::set<PipeInstance *> pipes;
 	HANDLE connectEvent;
+#endif
 
 	ServerTrackedDeviceProvider *driver;
 };

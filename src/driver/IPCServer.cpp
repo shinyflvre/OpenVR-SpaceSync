@@ -5,6 +5,18 @@
 #include "Logging.h"
 #include "ServerTrackedDeviceProvider.h"
 
+#ifndef _WIN32
+#include "Folders.h"
+#include <cerrno>
+#include <cstddef>
+#include <cstring>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <vector>
+#endif
+
 void IPCServer::HandleRequest(const protocol::Request &request, protocol::Response &response)
 {
 	switch (request.type)
@@ -70,6 +82,7 @@ IPCServer::~IPCServer()
 	Stop();
 }
 
+#ifdef _WIN32
 void IPCServer::Run()
 {
 	mainThread = std::thread(RunThread, this);
@@ -264,3 +277,93 @@ void IPCServer::CompletedWriteCallback(DWORD err, DWORD bytesWritten, LPOVERLAPP
 		pipeInst->server->ClosePipeInstance(pipeInst);
 	}
 }
+
+#else
+
+void IPCServer::Run()
+{
+	sockaddr_un address = {};
+	address.sun_family = AF_UNIX;
+	const std::string name = folders::SocketName(SPACESYNC_SOCKET_NAME);
+	memcpy(address.sun_path, name.data(), name.size());
+	const socklen_t size = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + name.size());
+
+	stop = false;
+	wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+	listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (wake < 0 || listener < 0 || bind(listener, reinterpret_cast<sockaddr*>(&address), size) || listen(listener, 8))
+	{
+		LOG("IPC socket could not be opened: %s", strerror(errno));
+		if (listener >= 0)
+			close(listener);
+		if (wake >= 0)
+			close(wake);
+		listener = wake = -1;
+		return;
+	}
+	mainThread = std::thread([this] { Serve(); });
+}
+
+void IPCServer::Stop()
+{
+	if (!mainThread.joinable())
+		return;
+	stop = true;
+	eventfd_write(wake, 1);
+	mainThread.join();
+	close(listener);
+	close(wake);
+	listener = wake = -1;
+}
+
+void IPCServer::Serve()
+{
+	std::vector<pollfd> all = { { wake, POLLIN, 0 }, { listener, POLLIN, 0 } };
+	while (!stop)
+	{
+		if (poll(all.data(), all.size(), -1) < 0 && errno != EINTR)
+			break;
+		if (stop)
+			break;
+		for (size_t i = all.size(); i-- > 2;)
+		{
+			if (!all[i].revents)
+				continue;
+			protocol::Request request;
+			protocol::Response response;
+			ssize_t got = recv(all[i].fd, &request, sizeof request, 0);
+			if (got < 0 && (errno == EAGAIN || errno == EINTR))
+				continue;
+			bool open = got > 0;
+			if (open)
+			{
+				if (got == sizeof request || (got >= static_cast<ssize_t>(sizeof request.type) && request.type == protocol::RequestHandshake))
+					HandleRequest(request, response);
+				open = send(all[i].fd, &response, sizeof response, MSG_NOSIGNAL) == sizeof response;
+			}
+			if (!open)
+			{
+				LOG("IPC client disconnected");
+				close(all[i].fd);
+				all.erase(all.begin() + i);
+			}
+		}
+		if (all[1].revents)
+		{
+			int client = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+			ucred who = {};
+			socklen_t size = sizeof who;
+			if (client >= 0 && (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &who, &size) || who.uid != getuid() || all.size() > 16))
+				close(client);
+			else if (client >= 0)
+			{
+				LOG("IPC client connected");
+				all.push_back({ client, POLLIN, 0 });
+			}
+		}
+	}
+	for (size_t i = 2; i < all.size(); i++)
+		close(all[i].fd);
+}
+
+#endif

@@ -145,6 +145,8 @@ Section "Install" SecInstall
     File "${FILES_DIR}\sound\*.wav"
     SetOutPath "$INSTDIR\images"
     File "${FILES_DIR}\images\*.png"
+    SetOutPath "$INSTDIR\headset"
+    File /nonfatal "${FILES_DIR}\headset\*.*"
 
     SetOutPath "$INSTDIR\driver"
     File /r "${DRIVER_DIR}\*"
@@ -225,6 +227,9 @@ Section "Uninstall"
     RMDir "$INSTDIR\sound"
     Delete "$INSTDIR\images\*.png"
     RMDir "$INSTDIR\images"
+    Delete "$INSTDIR\headset\SpaceSync-QuestPro.zip"
+    Delete "$INSTDIR\headset\module.prop"
+    RMDir "$INSTDIR\headset"
     RMDir /r "$INSTDIR\driver"
 
     DeleteRegKey HKLM "Software\${APP_NAME}"

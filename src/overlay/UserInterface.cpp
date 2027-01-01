@@ -4,6 +4,7 @@
 #include "UserInterface.h"
 #include "Calibration.h"
 #include "Configuration.h"
+#include "HeadsetSetup.h"
 #include "Lighthouse.h"
 #include "Localization.h"
 #include "Theme.h"
@@ -103,6 +104,52 @@ namespace
 		bool good;
 	};
 
+	bool IsQuestPro(const LightSync& light)
+	{
+		return !std::strcmp(light.status.name, "Quest Pro");
+	}
+
+	LightText DescribeSetup(const setup::Status& now)
+	{
+		switch (now.step)
+		{
+		case setup::Step::Searching:
+			return { "", "Looking for the headset", "", P.textMuted, false };
+		case setup::Step::DownloadingAdb:
+			return { "", "Downloading adb from Google", "", P.textMuted, false };
+		case setup::Step::Authorize:
+			return { "", "Allow USB debugging in the headset", "Put it on and confirm the question", P.yellow, false };
+		case setup::Step::AllowRoot:
+			return { "", "Checking for root", "If Magisk asks in the headset, allow it", P.yellow, false };
+		case setup::Step::Installing:
+			return { "", "Installing the module", "", P.textMuted, false };
+		case setup::Step::Pairing:
+			return { "", "Pairing", "", P.textMuted, false };
+		case setup::Step::ReadingLog:
+			return { "", "Reading the log", "", P.textMuted, false };
+		case setup::Step::Paired:
+			return { "", "Quest Pro is set up", "From now on it connects over the network, without adb", P.green, true };
+		case setup::Step::LogSaved:
+			return { "", "Log saved", "SpaceSync-headset-log.txt in your Downloads folder", P.green, true };
+		case setup::Step::NoAdb:
+			return { "", "adb could not be downloaded", "Check the internet connection, or install the Android platform tools yourself", P.danger, false };
+		case setup::Step::NoHeadset:
+			return { "", "No Quest Pro found", now.nearby.empty() ? "Turn on developer mode and connect the headset with a USB cable" : "Connect it with a USB cable, or pick its address", P.danger, false };
+		case setup::Step::NoRoot:
+			return { "", "No root access", "Allow Shell in Magisk under Superuser, then try again", P.danger, false };
+		case setup::Step::NoModule:
+			return { "", "The module is missing in this installation", "Reinstall SpaceSync", P.danger, false };
+		case setup::Step::InstallFailed:
+			return { "", "The module could not be installed", now.detail, P.danger, false };
+		case setup::Step::StartFailed:
+			return { "", "The module did not start", now.detail, P.danger, false };
+		case setup::Step::LogFailed:
+			return { "", "The log could not be read", now.detail, P.danger, false };
+		default:
+			return { "", "", "", P.textMuted, false };
+		}
+	}
+
 	LightText DescribeLightSync()
 	{
 		const LightSync& light = CalCtx.lightSync;
@@ -122,7 +169,7 @@ namespace
 		switch (st.link)
 		{
 		case LightSync::VersionMismatch:
-			return { "Stopped", "The app on the headset has a different version", "Update SpaceSync on the PC and the app on the headset", P.danger, false };
+			return { "Stopped", "SpaceSync on the headset has a different version", "Update SpaceSync on the PC and on the headset", P.danger, false };
 		case LightSync::Connecting:
 			return { "Connecting", "Connecting to your headset", st.name, P.textMuted, false };
 		case LightSync::Pairing:
@@ -134,7 +181,7 @@ namespace
 				return { "Holding", "Connection to the headset lost", "The last alignment is kept until the headset is back", P.yellow, false };
 			if (!light.paired && st.found > 1)
 				return { "Connecting", "Several headsets found", "Choose yours", P.yellow, false };
-			return { "Connecting", "Waiting for your headset", "Open the SpaceSync app on the headset and press Start", P.textMuted, false };
+			return { "Connecting", "Waiting for your headset", "Quest Pro: use the button below. Galaxy XR: open the SpaceSync app and press Start", P.textMuted, false };
 		}
 
 		if (light.compare)
@@ -142,7 +189,8 @@ namespace
 		if (!light.active)
 			return { "Connected", "Headset connected, not in use", "Pick Light Sync Driven to use it", P.textMuted, false };
 		if (st.cameraState == LightSync::CamerasBlocked)
-			return { "Stopped", "The headset cameras are not available", st.local ? "Start Pimax Play and allow desktop apps to use the camera in Windows" : "The SpaceSync app on the headset shows the reason", P.danger, false };
+			return { "Stopped", "The headset cameras are not available",
+				st.local ? "Start Pimax Play and allow desktop apps to use the camera in Windows" : IsQuestPro(light) ? "The headset log shows the reason" : "The SpaceSync app on the headset shows the reason", P.danger, false };
 		if (st.cameraState != LightSync::CamerasRunning)
 			return { "Starting", "Starting the headset cameras", "", P.textMuted, false };
 		if (st.hint == LightSync::NoPose)
@@ -1090,7 +1138,7 @@ void UserInterface::RenderPreview()
 static ImTextureData* LoadImageTexture(const char* file)
 {
 	const char* base = SDL_GetBasePath();
-	std::string path = std::string(base ? base : "") + "images\\" + file;
+	std::string path = std::string(base ? base : "") + "images/" + file;
 	SDL_Surface* loaded = SDL_LoadPNG(path.c_str());
 	if (!loaded)
 		return nullptr;
@@ -1509,6 +1557,58 @@ void UserInterface::RenderLightSync(float designWidth)
 		ApplySoon();
 }
 
+void UserInterface::RenderHeadsetSetup(float designWidth)
+{
+	LightSync& light = CalCtx.lightSync;
+	const setup::Status now = setup::Now();
+	setup::Key headset;
+	if (setup::TakeHeadset(headset))
+	{
+		light.trust(headset);
+		ApplySoon();
+	}
+
+	const bool connected = light.connected();
+	if (connected && !IsQuestPro(light))
+		return;
+
+	VSpace(10.0f);
+	ButtonOpts small;
+	small.fontSize = 12.0f;
+	small.padX = 12.0f;
+	small.padY = 7.0f;
+	small.enabled = !now.busy && light.hasKey();
+	if (Button(connected ? "Update Quest Pro" : "Set up Quest Pro", small))
+		setup::Start(std::to_array(light.status.ownKey));
+	small.enabled = !now.busy;
+	if (IsQuestPro(light) || light.paired || now.step == setup::Step::StartFailed)
+	{
+		ImGui::SameLine(0.0f, px(8.0f));
+		if (Button("Save headset log", small))
+			setup::SaveLog();
+	}
+	if (now.step == setup::Step::NoHeadset)
+		for (const std::string& address : now.nearby)
+		{
+			ImGui::SameLine(0.0f, px(8.0f));
+			small.enabled = light.hasKey();
+			if (Button(address.c_str(), small))
+				setup::Start(std::to_array(light.status.ownKey), address);
+		}
+
+	const LightText text = DescribeSetup(now);
+	if (text.headline[0])
+	{
+		VSpace(8.0f);
+		TextWrapped(F.semibold, 12.5f, text.color, designWidth, text.headline);
+		if (!text.detail.empty())
+		{
+			VSpace(2.0f);
+			TextWrapped(F.regular, 12.0f, P.textMuted, designWidth, text.detail.c_str());
+		}
+	}
+}
+
 void UserInterface::RenderSettings()
 {
 	Text(F.regular, 13.0f, P.yellow, "NOTE: Most settings below require re-calibration to be applied");
@@ -1599,7 +1699,7 @@ void UserInterface::RenderSettings()
 		const char* reqTracker = "Requires a tracker on top of your head.";
 		const char* reqNone = "No permanent tracker needed. Drifts over time.";
 		const char* hintLight = "The cameras of your headset watch your base stations and keep your lighthouse devices lined up. No tracker on your head and no calibration.";
-		const char* reqLight = "A Pimax Dream Air works right away. A rooted Galaxy XR needs the SpaceSync app.";
+		const char* reqLight = "A Pimax Dream Air works right away. A rooted Galaxy XR needs the SpaceSync app, a Quest Pro needs Magisk.";
 
 		const float cardH = std::max(cardHeight(cardW, "HMD Driven", hintHmd, reqTracker),
 			cardHeight(cardW, "Lighthouse Driven", hintLighthouse, reqTracker));
@@ -1631,7 +1731,10 @@ void UserInterface::RenderSettings()
 
 		ImGui::SetCursorPos(ImVec2(cardsX, rowY2 + cardH2));
 		if (light.enabled || light.active)
+		{
 			RenderLightSync(fullW);
+			RenderHeadsetSetup(fullW);
+		}
 
 		if ((pickHmd && !isHmd) || (pickNoTracker && !isNoTracker) || (pickLighthouse && CalCtx.followSlamHmd))
 		{

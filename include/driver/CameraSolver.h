@@ -71,6 +71,7 @@ namespace camera
 	{
 		uint64_t id = 0;
 		uint8_t channel = 0;
+		bool flash = false; // a base station 1.0
 		Relation pose;
 		double sigma = 0.04;
 		bool proven = false;

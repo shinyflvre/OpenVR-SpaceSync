@@ -9,7 +9,11 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#ifdef _WIN32
 #include <share.h>
+#else
+#include <windows.h>
+#endif
 #include <vector>
 
 namespace camera
@@ -25,12 +29,21 @@ namespace camera
 			std::error_code error;
 			if (!std::filesystem::is_directory(folder, error))
 				return;
+#ifdef _WIN32
 			wchar_t name[40];
 			std::time_t clock = std::time(nullptr);
 			tm local = {};
 			localtime_s(&local, &clock);
 			wcsftime(name, std::size(name), L"%Y%m%d_%H%M%S.txt", &local);
 			file = _wfsopen((folder / name).c_str(), L"wb", _SH_DENYWR);
+#else
+			char name[40];
+			std::time_t clock = std::time(nullptr);
+			tm local = {};
+			localtime_r(&clock, &local);
+			std::strftime(name, sizeof name, "%Y%m%d_%H%M%S.txt", &local);
+			file = std::fopen((folder / name).c_str(), "wb");
+#endif
 			base = now;
 			lastTime = 0.0;
 			clockNs = 0;

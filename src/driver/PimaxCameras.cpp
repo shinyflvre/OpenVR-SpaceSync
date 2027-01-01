@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Added by Shinyflvres, 2027-01-01. Part of SpaceSync, a modified version of OpenVR-SpaceOverride by Nyabsi (AGPL-3.0). See NOTICE.md
 
+#ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -774,3 +775,18 @@ namespace camera
 		return impl->shared;
 	}
 }
+#else
+// Pimax Play only runs on Windows
+#include "PimaxCameras.h"
+
+namespace camera
+{
+	struct PimaxCameras::Impl {};
+	PimaxCameras::PimaxCameras(LinkListener&) {}
+	PimaxCameras::~PimaxCameras() = default;
+	void PimaxCameras::start() {}
+	void PimaxCameras::stop() {}
+	void PimaxCameras::wantCameras(bool) {}
+	LinkStatus PimaxCameras::status() const { return {}; }
+}
+#endif

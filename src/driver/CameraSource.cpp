@@ -3,9 +3,16 @@
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#ifdef _WIN32
 #include <winsock2.h>
 #include <windows.h>
 #include <dpapi.h>
+#else
+#include <windows.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include "Folders.h"
+#endif
 
 #include "CameraSource.h"
 #include "Logging.h"
@@ -49,11 +56,15 @@ namespace camera
 
 		std::filesystem::path DataFolder()
 		{
+#ifdef _WIN32
 			wchar_t text[MAX_PATH] = L"";
 			DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", text, MAX_PATH);
 			if (n == 0 || n >= MAX_PATH)
 				return {};
 			return std::filesystem::path(text) / L"SpaceSync" / L"cameras";
+#else
+			return folders::Data() / "cameras";
+#endif
 		}
 
 		std::string KeyName(const Key& key)
@@ -80,7 +91,12 @@ namespace camera
 				if (!file.flush())
 					return false;
 			}
+#ifdef _WIN32
 			return MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+			std::filesystem::rename(fresh, path, error);
+			return !error;
+#endif
 		}
 
 		std::string ReadWhole(const std::filesystem::path& path)
@@ -155,6 +171,7 @@ namespace camera
 		{
 			std::lock_guard<std::mutex> lock(pairMutex);
 			secret = config.secret;
+			own = CameraLink::publicKey(secret);
 			paired = config.paired;
 			lastAddress = config.lastAddress;
 		}
@@ -242,13 +259,33 @@ namespace camera
 			std::filesystem::remove(folder / (KeyName(k) + ".txt"), error);
 		savePairs();
 		LOG("Light Sync: %zu headset(s) forgotten", known.size());
+		restartLink();
+	}
 
+	void Source::trust(const Key& headset)
+	{
+		{
+			std::lock_guard<std::mutex> lock(pairMutex);
+			std::erase(paired, headset);
+			if (paired.size() >= MaxPaired)
+				paired.erase(paired.begin());
+			paired.push_back(headset);
+		}
+		savePairs();
+		LOG("Light Sync: headset paired over adb");
+		restartLink();
+	}
+
+	void Source::restartLink()
+	{
 		link.stop();
 		LinkConfig config;
 		config.computerName = name;
 		{
 			std::lock_guard<std::mutex> lock(pairMutex);
 			config.secret = secret;
+			config.paired = paired;
+			config.lastAddress = lastAddress;
 		}
 		if (!link.start(config))
 			LOG("Light Sync: network could not be opened");
@@ -266,6 +303,7 @@ namespace camera
 		std::string stored = ReadWhole(folder / "headsets.dat");
 		if (stored.empty())
 			return false;
+#ifdef _WIN32
 		DATA_BLOB in{ static_cast<DWORD>(stored.size()), reinterpret_cast<BYTE*>(stored.data()) }, out{};
 		if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
 		{
@@ -274,6 +312,10 @@ namespace camera
 		}
 		const uint8_t* p = out.pbData;
 		size_t size = out.cbData;
+#else
+		const uint8_t* p = reinterpret_cast<const uint8_t*>(stored.data());
+		size_t size = stored.size();
+#endif
 		uint32_t head[2] = {};
 		bool good = size >= sizeof head;
 		if (good)
@@ -294,8 +336,12 @@ namespace camera
 			memcpy(address, p, 16);
 			config.lastAddress = address;
 		}
+#ifdef _WIN32
 		SecureZeroMemory(out.pbData, out.cbData);
 		LocalFree(out.pbData);
+#else
+		explicit_bzero(stored.data(), stored.size());
+#endif
 		return good;
 	}
 
@@ -313,6 +359,15 @@ namespace camera
 			snprintf(address, sizeof address, "%s", lastAddress.c_str());
 			plain.append(address, sizeof address);
 		}
+#ifndef _WIN32
+		// like an ssh key, only this user can read it
+		std::error_code error;
+		std::filesystem::create_directories(folder, error);
+		mode_t before = umask(077);
+		bool done = WriteWhole(folder / "headsets.dat", plain);
+		umask(before);
+		explicit_bzero(plain.data(), plain.size());
+#else
 		DATA_BLOB in{ static_cast<DWORD>(plain.size()), reinterpret_cast<BYTE*>(plain.data()) }, out{};
 		bool done = CryptProtectData(&in, L"SpaceSync headsets", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out) != 0;
 		SecureZeroMemory(plain.data(), plain.size());
@@ -321,6 +376,7 @@ namespace camera
 			done = WriteWhole(folder / "headsets.dat", std::string(reinterpret_cast<char*>(out.pbData), out.cbData));
 			LocalFree(out.pbData);
 		}
+#endif
 		if (!done)
 			LOG("Light Sync: the paired headsets could not be saved");
 	}
@@ -740,6 +796,12 @@ namespace camera
 			s.proven = s.channel && memory.channel(s.id) == s.channel && placed.agreed.count(s.id);
 			record.sight(s.channel, v);
 		}
+		const int flashing = static_cast<int>(std::count_if(list.begin(), list.end(), [](const Station& s) { return s.flash; }));
+		const int turning = static_cast<int>(list.size()) - flashing;
+		if (flashing != loggedFlashing || turning != loggedTurning)
+			LOG("Light Sync: %d base stations 1.0 and %d base stations 2.0", flashing, turning);
+		loggedFlashing = flashing;
+		loggedTurning = turning;
 		solver->stations(list.data(), static_cast<int>((std::min)(list.size(), static_cast<size_t>(maxStations))));
 	}
 
@@ -945,6 +1007,7 @@ namespace camera
 		snprintf(out.address, sizeof out.address, "%s", l.address.c_str());
 		snprintf(out.code, sizeof out.code, "%s", l.code.c_str());
 		snprintf(out.firmware, sizeof out.firmware, "%s", l.firmware.c_str());
+		memcpy(out.ownKey, own.data(), sizeof out.ownKey);
 		out.found = 0;
 		for (const FoundHeadset& f : l.found)
 		{

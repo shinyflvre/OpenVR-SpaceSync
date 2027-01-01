@@ -3,13 +3,23 @@
 
 #include "ServerTrackedDeviceProvider.h"
 #include "Logging.h"
+#include "TimingLog.h"
 #include "InterfaceHookInjector.h"
 
 #include "Version.h"
 
 #include <cmath>
-#include <cstring>
+#include <iterator>
+#include <fstream>
+#include <filesystem>
 #include <cstdio>
+#include <cstring>
+#include <string>
+
+#ifndef _WIN32
+#include "Folders.h"
+#include <link.h>
+#endif
 
 static double QpcSeconds(const LARGE_INTEGER& t)
 {
@@ -25,6 +35,43 @@ static double QpcSeconds()
 	return QpcSeconds(now);
 }
 
+static bool DriverLoaded(const std::string& name)
+{
+#ifdef _WIN32
+	return GetModuleHandleA((name + ".dll").c_str()) != nullptr;
+#else
+	const std::string file = "/" + name + ".so";
+	return dl_iterate_phdr([](dl_phdr_info* i, size_t, void* wanted)
+	{
+		return std::string(i->dlpi_name ? i->dlpi_name : "").ends_with(*static_cast<const std::string*>(wanted)) ? 1 : 0;
+	}, const_cast<std::string*>(&file)) != 0;
+#endif
+}
+
+// OpenHouse replaces the lighthouse driver of SteamVR and keeps its file name
+static bool OpenHouseLoaded()
+{
+	std::filesystem::path path;
+#ifdef _WIN32
+	wchar_t name[1024];
+	DWORD length = GetModuleFileNameW(GetModuleHandleA("driver_lighthouse.dll"), name, 1024);
+	if (GetModuleHandleA("driver_lighthouse.dll") && length > 0 && length < 1024)
+		path = name;
+#else
+	dl_iterate_phdr([](dl_phdr_info* i, size_t, void* found)
+	{
+		std::string name = i->dlpi_name ? i->dlpi_name : "";
+		if (!name.ends_with("/driver_lighthouse.so"))
+			return 0;
+		*static_cast<std::filesystem::path*>(found) = name;
+		return 1;
+	}, &path);
+#endif
+	std::ifstream file(path, std::ios::binary);
+	std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	return content.find("driver_openhouse") != std::string::npos;
+}
+
 static double FilterStep(LARGE_INTEGER& lastUpdate, bool primed)
 {
 	LARGE_INTEGER now, freq;
@@ -33,7 +80,7 @@ static double FilterStep(LARGE_INTEGER& lastUpdate, bool primed)
 
 	double dt = primed ? (now.QuadPart - lastUpdate.QuadPart) / (double)freq.QuadPart : 0.0;
 	lastUpdate = now;
-	if (dt <= 0.0 || isnan(dt)) dt = 1.0 / 90.0;
+	if (dt <= 0.0 || std::isnan(dt)) dt = 1.0 / 90.0;
 	if (dt > 0.1) dt = 0.1;
 	return dt;
 }
@@ -44,6 +91,9 @@ vr::EVRInitError ServerTrackedDeviceProvider::Init(vr::IVRDriverContext* pDriver
 	VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
 
 	OpenLogFile();
+#ifndef _WIN32
+	universeProbe.path = (folders::Data() / "spacesync_universe.log").string();
+#endif
 	LOG("SpaceSync driver " SPACESYNC_VERSION " loaded");
 
 	memset(transforms, 0, vr::k_unMaxTrackedDeviceCount * sizeof(DeviceTransform));
@@ -64,6 +114,7 @@ vr::EVRInitError ServerTrackedDeviceProvider::Init(vr::IVRDriverContext* pDriver
 		LOG("Light Sync stations%s", s.substr(from, to > from ? to - from : std::string::npos).c_str());
 	};
 
+	timing::Start();
 	InjectHooks(pDriverContext);
 	server.Run();
 
@@ -80,6 +131,7 @@ void ServerTrackedDeviceProvider::Cleanup()
 		retired = std::move(cameraSource);
 	}
 	DisableHooks();
+	timing::Stop();
 	LOG("SpaceSync driver unloaded");
 	CloseLogFile();
 	VR_CLEANUP_SERVER_DRIVER_CONTEXT();
@@ -186,6 +238,11 @@ void ServerTrackedDeviceProvider::GetReferencePositions(protocol::ReferencePosit
 
 void ServerTrackedDeviceProvider::RunFrame()
 {
+	struct Measure
+	{
+		int64_t begin = timing::Now();
+		~Measure() { timing::Frame(begin, timing::Now()); }
+	} measure;
 	LARGE_INTEGER now;
 	QueryPerformanceCounter(&now);
 	double seconds = QpcSeconds(now);
@@ -205,6 +262,7 @@ void ServerTrackedDeviceProvider::RunFrame()
 	if (seconds - cameraStationTime > 1.0)
 	{
 		cameraStationTime = seconds;
+		timing::Settings(deviceSmoothing.load(), latencyTauRot.load(), latencyTauPos.load());
 		FindDisplay();
 		FeedCameraStations();
 	}
@@ -212,6 +270,7 @@ void ServerTrackedDeviceProvider::RunFrame()
 
 void ServerTrackedDeviceProvider::DeviceAdded(const char* serial, vr::ETrackedDeviceClass deviceClass, vr::ITrackedDeviceServerDriver* device)
 {
+#ifdef _WIN32
 	if (!serial || !device)
 		return;
 	// Only the Pimax driver needs this so far.
@@ -230,6 +289,7 @@ void ServerTrackedDeviceProvider::DeviceAdded(const char* serial, vr::ETrackedDe
 		headsetWorldSerials.insert(serial);
 	for (auto& known : inHeadsetWorld)
 		known.store(0, std::memory_order_relaxed);
+#endif
 }
 
 // Runs on SteamVR's main thread, once the headset is there.
@@ -363,7 +423,14 @@ void ServerTrackedDeviceProvider::FeedCameraStations()
 		int channel = 0;
 		if (!label.empty() && label.size() <= 2 && std::all_of(label.begin(), label.end(), [](char c) { return c >= '0' && c <= '9'; }))
 			channel = std::stoi(label);
-		s.channel = static_cast<uint8_t>(channel >= 1 && channel <= camera::maxStations ? channel : 0);
+		// OpenHouse numbers more than two base stations 1.0 as well, there only the model tells them from the 2.0 ones.
+		// Otherwise 1.0 stations have the modes A, B and C and 2.0 stations a channel
+		static const bool openHouse = OpenHouseLoaded();
+		if (openHouse)
+			s.flash = vr::VRProperties()->GetStringProperty(container, vr::Prop_ModelNumber_String).find("V2-X") != std::string::npos;
+		else
+			s.flash = label.size() == 1 && std::string("ABCabc").find(label) != std::string::npos;
+		s.channel = static_cast<uint8_t>(!s.flash && channel >= 1 && channel <= camera::maxStations ? channel : 0);
 		s.pose = camera::RelationOf(placement.rotation, placement.position);
 		stations.push_back(s);
 	}
@@ -396,7 +463,7 @@ void ServerTrackedDeviceProvider::AdoptStations(const camera::StationLayout& lay
 void ServerTrackedDeviceProvider::SetLightSync(const protocol::SetLightSync& cmd)
 {
 	floorHeight.store(cmd.floorHeight);
-	otherAligner.store(GetModuleHandleW(L"driver_lhsync.dll") != nullptr || GetModuleHandleW(L"driver_questlhsync.dll") != nullptr);
+	otherAligner.store(DriverLoaded("driver_lhsync") || DriverLoaded("driver_questlhsync"));
 
 	std::unique_ptr<camera::Source> retired;
 	{
@@ -446,6 +513,12 @@ void ServerTrackedDeviceProvider::SetLightSync(const protocol::SetLightSync& cmd
 				cameraSource->forget();
 			else if (cmd.command == protocol::LightSyncConnect)
 				cameraSource->connectTo(std::string(cmd.address, strnlen(cmd.address, sizeof cmd.address)));
+			else if (cmd.command == protocol::LightSyncTrust)
+			{
+				camera::Key headset;
+				memcpy(headset.data(), cmd.key, headset.size());
+				cameraSource->trust(headset);
+			}
 		}
 	}
 }

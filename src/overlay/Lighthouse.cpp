@@ -3,6 +3,7 @@
 
 #include "Lighthouse.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -12,6 +13,11 @@
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
 #include <winrt/Windows.Storage.Streams.h>
+#else
+#include "Bluez.h"
+#include "Folders.h"
+#include <windows.h>
+#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -22,18 +28,23 @@
 #include <mutex>
 #include <thread>
 
+#ifdef _WIN32
 using namespace winrt;
 using namespace winrt::Windows::Devices::Bluetooth;
 using namespace winrt::Windows::Devices::Bluetooth::Advertisement;
 using namespace winrt::Windows::Devices::Bluetooth::GenericAttributeProfile;
 using namespace winrt::Windows::Storage::Streams;
+#endif
 
 namespace lighthouse
 {
 	namespace
 	{
+#ifdef _WIN32
 		const guid kControlService{ 0x00001523, 0x1212, 0xefde, { 0x15, 0x23, 0x78, 0x5f, 0xea, 0xbc, 0xd1, 0x24 } };
 		const guid kPowerCharacteristic{ 0x00001525, 0x1212, 0xefde, { 0x15, 0x23, 0x78, 0x5f, 0xea, 0xbc, 0xd1, 0x24 } };
+
+#endif
 
 		struct Command
 		{
@@ -45,6 +56,9 @@ namespace lighthouse
 
 		std::string LogDirectory()
 		{
+#ifndef _WIN32
+			return folders::Data().string();
+#else
 			const char* localAppData = getenv("LOCALAPPDATA");
 			if (localAppData)
 			{
@@ -57,13 +71,14 @@ namespace lighthouse
 			std::string dir(path);
 			size_t slash = dir.find_last_of("\\/");
 			return slash == std::string::npos ? std::string(".") : dir.substr(0, slash);
+#endif
 		}
 
 		void Log(const char* fmt, ...)
 		{
 			std::lock_guard<std::mutex> lock(logMutex);
 			static std::string dir = LogDirectory();
-			FILE* f = fopen((dir + "\\lighthouse.log").c_str(), "a");
+			FILE* f = fopen((dir + "/lighthouse.log").c_str(), "a");
 			if (!f)
 				return;
 			SYSTEMTIME st;
@@ -88,7 +103,13 @@ namespace lighthouse
 		bool managed = true;
 		bool available = true;
 		std::string availabilityError;
+#ifdef _WIN32
 		BluetoothLEAdvertisementWatcher watcher{ nullptr };
+#else
+		bluez::Scanner& scanner = *new bluez::Scanner;
+		std::condition_variable over;
+		bool finished = false;
+#endif
 
 		struct PassiveInfo
 		{
@@ -118,6 +139,7 @@ namespace lighthouse
 				it->second.state = state;
 		}
 
+#ifdef _WIN32
 		template <typename TAsync>
 		static auto AwaitTimeout(TAsync const& op, int seconds)
 		{
@@ -128,6 +150,7 @@ namespace lighthouse
 			}
 			return op.GetResults();
 		}
+#endif
 
 		Power DecodePower(uint8_t raw)
 		{
@@ -138,6 +161,7 @@ namespace lighthouse
 			return Power::Awake;
 		}
 
+#ifdef _WIN32
 		GattCharacteristic FindPowerCharacteristic(BluetoothLEDevice& device)
 		{
 			auto services = AwaitTimeout(device.GetGattServicesForUuidAsync(kControlService, BluetoothCacheMode::Uncached), 6);
@@ -211,6 +235,31 @@ namespace lighthouse
 			}
 			return failure;
 		}
+#else
+		const char* Attempt(const Command& cmd)
+		{
+			int raw = -1;
+			const char* failure = bluez::Power(cmd.address, cmd.mode, raw);
+			if (failure)
+				return failure;
+			if (cmd.mode >= 0)
+			{
+				SetState(cmd.address, (Power)cmd.mode);
+				std::lock_guard<std::mutex> lock(mutex);
+				auto& info = passive[cmd.address];
+				info.commanded = std::chrono::steady_clock::now();
+				info.commandedState = (Power)cmd.mode;
+			}
+			else if (raw >= 0)
+			{
+				Power state = DecodePower((uint8_t)raw);
+				SetState(cmd.address, state);
+				Log("%012llx reports state 0x%02x (%s)", (unsigned long long)cmd.address, raw,
+					state == Power::Sleep ? "sleeping" : (state == Power::Standby ? "standby" : "awake"));
+			}
+			return nullptr;
+		}
+#endif
 
 		void Process(const Command& cmd)
 		{
@@ -236,7 +285,9 @@ namespace lighthouse
 
 		void WorkerLoop()
 		{
+#ifdef _WIN32
 			init_apartment(apartment_type::multi_threaded);
+#endif
 			for (;;)
 			{
 				Command cmd{};
@@ -250,9 +301,16 @@ namespace lighthouse
 				}
 				Process(cmd);
 			}
+#ifdef _WIN32
 			uninit_apartment();
+#else
+			std::lock_guard<std::mutex> lock(mutex);
+			finished = true;
+			over.notify_all();
+#endif
 		}
 
+#ifdef _WIN32
 		int AdvertisedPower(BluetoothLEAdvertisementReceivedEventArgs const& args)
 		{
 			for (auto const& data : args.Advertisement().ManufacturerData())
@@ -267,6 +325,7 @@ namespace lighthouse
 			}
 			return -1;
 		}
+#endif
 
 		void ApplyAdvertisedPower(uint64_t address, int raw)
 		{
@@ -291,19 +350,13 @@ namespace lighthouse
 					state == Power::Sleep ? "sleeping" : (state == Power::Standby ? "standby" : "awake"));
 		}
 
-		void OnAdvertisement(BluetoothLEAdvertisementWatcher const&, BluetoothLEAdvertisementReceivedEventArgs const& args)
+		void OnStation(uint64_t address, const std::string& name, int rssi, int advertised)
 		{
-			uint64_t address = args.BluetoothAddress();
-			int advertised = AdvertisedPower(args);
-
-			hstring localName = args.Advertisement().LocalName();
-			std::wstring w(localName.c_str());
-			bool named = localName.size() >= 5 && w.compare(0, 4, L"LHB-") == 0 && w != L"LHB-00000000";
+			bool named = name.size() >= 5 && name.compare(0, 4, "LHB-") == 0 && name != "LHB-00000000";
 
 			bool fresh = false;
 			bool wake = false;
 			bool refresh = false;
-			std::string name(w.begin(), w.end());
 			{
 				std::lock_guard<std::mutex> lock(mutex);
 				if (!managed)
@@ -316,7 +369,7 @@ namespace lighthouse
 					Station s;
 					s.address = address;
 					s.name = name;
-					s.rssi = args.RawSignalStrengthInDBm();
+					s.rssi = rssi;
 					stations[address] = s;
 					passive[address].discovered = std::chrono::steady_clock::now();
 					fresh = true;
@@ -324,7 +377,7 @@ namespace lighthouse
 				}
 				else
 				{
-					it->second.rssi = args.RawSignalStrengthInDBm();
+					it->second.rssi = rssi;
 					auto& info = passive[address];
 					if (it->second.state == Power::Unknown && advertised < 0 && !info.refreshRequested && !it->second.busy
 						&& std::chrono::steady_clock::now() - info.discovered > std::chrono::seconds(3))
@@ -338,7 +391,7 @@ namespace lighthouse
 				ApplyAdvertisedPower(address, advertised);
 			if (fresh)
 			{
-				Log("found %s (%012llx, %d dBm)%s", name.c_str(), (unsigned long long)address, args.RawSignalStrengthInDBm(), wake ? ", auto-wake" : "");
+				Log("found %s (%012llx, %d dBm)%s", name.c_str(), (unsigned long long)address, rssi, wake ? ", auto-wake" : "");
 				if (wake)
 					RequestPower(address, Power::Awake);
 			}
@@ -348,6 +401,14 @@ namespace lighthouse
 				RequestRefresh(address);
 			}
 		}
+
+#ifdef _WIN32
+		void OnAdvertisement(BluetoothLEAdvertisementWatcher const&, BluetoothLEAdvertisementReceivedEventArgs const& args)
+		{
+			std::wstring w(args.Advertisement().LocalName().c_str());
+			OnStation(args.BluetoothAddress(), std::string(w.begin(), w.end()), args.RawSignalStrengthInDBm(), AdvertisedPower(args));
+		}
+#endif
 	}
 
 	void Init()
@@ -371,9 +432,16 @@ namespace lighthouse
 		wake.notify_all();
 		if (worker.joinable())
 		{
+#ifdef _WIN32
 			HANDLE h = (HANDLE)worker.native_handle();
 			DWORD rc = WaitForSingleObject(h, 10000);
-			if (rc == WAIT_OBJECT_0)
+			const bool ended = rc == WAIT_OBJECT_0;
+#else
+			std::unique_lock<std::mutex> lock(mutex);
+			const bool ended = over.wait_for(lock, std::chrono::seconds(10), [] { return finished; });
+			lock.unlock();
+#endif
+			if (ended)
 				worker.join();
 			else
 			{
@@ -381,6 +449,7 @@ namespace lighthouse
 				worker.detach();
 			}
 		}
+#ifdef _WIN32
 		try
 		{
 			if (scanning && watcher)
@@ -388,6 +457,9 @@ namespace lighthouse
 		}
 		catch (...) {}
 		watcher = nullptr;
+#else
+		scanner.stop();
+#endif
 		scanning = false;
 	}
 
@@ -399,6 +471,7 @@ namespace lighthouse
 				return;
 		}
 		bool ok = true;
+#ifdef _WIN32
 		BluetoothLEAdvertisementWatcher created{ nullptr };
 		try
 		{
@@ -411,10 +484,15 @@ namespace lighthouse
 		{
 			ok = false;
 		}
+#else
+		ok = scanner.start([](const bluez::Heard& h) { OnStation(h.address, h.name, h.rssi, h.power); });
+#endif
 		std::lock_guard<std::mutex> lock(mutex);
 		if (ok)
 		{
+#ifdef _WIN32
 			watcher = created;
+#endif
 			scanning = true;
 			Log("scanning started");
 		}
@@ -523,7 +601,9 @@ namespace lighthouse
 
 	void SetManaged(bool enabled)
 	{
+#ifdef _WIN32
 		BluetoothLEAdvertisementWatcher stopping{ nullptr };
+#endif
 		{
 			std::lock_guard<std::mutex> lock(mutex);
 			if (managed == enabled)
@@ -534,18 +614,25 @@ namespace lighthouse
 				queue.clear();
 				stations.clear();
 				passive.clear();
+#ifdef _WIN32
 				if (scanning)
 					stopping = watcher;
 				watcher = nullptr;
+#endif
 				scanning = false;
 			}
 		}
+#ifdef _WIN32
 		try
 		{
 			if (stopping)
 				stopping.Stop();
 		}
 		catch (...) {}
+#else
+		if (!enabled)
+			scanner.stop();
+#endif
 		Log("basestation management %s", enabled ? "enabled" : "disabled, bluetooth scanning stopped");
 	}
 

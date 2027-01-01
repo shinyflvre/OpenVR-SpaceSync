@@ -5,6 +5,7 @@
 #include "CameraSolver.h"
 #include "HeadsetProfile.h"
 
+#include <numeric>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,6 +25,13 @@ namespace camera
 		constexpr double ppm = 1e-6;
 		constexpr double ticksPerSecond = 48e6;
 		constexpr int channelTicks[maxStations] = { 959000, 957000, 953000, 949000, 947000, 943000, 941000, 939000, 937000, 929000, 919000, 911000, 907000, 901000, 893000, 887000 };
+
+		// All base stations 1.0 light up the whole room 120 times a second, at almost the same moment. The glow of their
+		// lasers is visible most of the time in between, so every sight tells the place, but only the big ones the rhythm.
+		constexpr int flashTicks = 400000;
+		constexpr double flashSeconds = 0.0008, flashRate = 150.0, flashGrowth = 2.0, mostSteady = 0.9, flashWindow = 45.0, sureShape = 60.0;
+		constexpr int leastFlashes = 4;
+		constexpr double settledFor = 60.0, rivalPause = 15.0, rivalLasts = 60.0;
 
 		constexpr int64_t latestStart = 4000000000000000000;
 		constexpr int ringSize = 17, ringMiddle = 8;
@@ -62,7 +70,7 @@ namespace camera
 		constexpr int leastMarks = 12, mostTrails = 256, voiceBins = 90, yawBins = 120, mostGlows = 300;
 		constexpr double firmTime = 30.0, firmScale = 0.003, firmTilt = 0.1 * degree, firmShare = 0.3, unsteadyTime = 1.0;
 		constexpr int leastSteady = 3, enoughSteady = 30;
-		constexpr double roomReach = 4.05, roomStep = 0.15, handReach = 1.3, footReach = 2.2;
+		constexpr double roomReach = 4.05, roomStep = 0.15, handReach = 1.3, bodyReach = 1.1, heldTime = 20.0, storey = 3.7, footReach = 2.2;
 		constexpr double mostForecast = 0.1, forecastStep = 0.02, leastForecastStep = 0.005, forecastGain = 6.0, forecastSigma = 2e-4;
 
 		const Vector handLever = { 0.4, -0.35, 0.3 };
@@ -260,6 +268,7 @@ namespace camera
 		{
 			uint64_t id = 0;
 			int channel = 0, found = 0;
+			bool flash = false;
 			Matrix rotation;
 			Vector position;
 			double sigma = 0.015, extra = 0;
@@ -267,7 +276,7 @@ namespace camera
 			double lastSight = -1e300, expected = 0;
 			int explained = 0, unexplained = 0, doubts = 0;
 			bool candidate = false;
-			int ticks() const { int c = channel ? channel : found; return c ? channelTicks[c - 1] : 0; }
+			int ticks() const { if (flash) return flashTicks; int c = channel ? channel : found; return c ? channelTicks[c - 1] : 0; }
 			bool used() const { return !trial && !dropped; }
 		};
 
@@ -278,6 +287,7 @@ namespace camera
 			Matrix rotation;
 			Vector position, turnRate, velocity, ray, lens, direction, origin;
 			int cell = 0;
+			float area = 0;
 			bool twin = false;
 		};
 
@@ -832,6 +842,25 @@ namespace camera
 			return ticksPerSecond / ticks / (1 + rate * ppm);
 		}
 
+		// part of a turn of the flash, 0 to 1
+		double flashPhase(double time, double rate)
+		{
+			const double turns = time * turnRate(flashTicks, rate);
+			return turns - std::floor(turns);
+		}
+
+		// chance is how often a light without any rhythm would be in the window
+		double flashScore(int hits, int count, double chance)
+		{
+			if (count < leastFlashes)
+				return 0;
+			if (hits < 0.6 * count)
+				return -10;
+			chance = std::clamp(chance, 0.01, 0.95);
+			double ways = std::lgamma(count + 1.0) - std::lgamma(hits + 1.0) - std::lgamma(count - hits + 1.0);
+			return -std::log(count + 1.0) - ways - hits * std::log(chance) - (count - hits) * std::log(1 - chance);
+		}
+
 		double rhythmScore(int hits, int count)
 		{
 			static const double hit = std::log(rhythmChance), other = std::log(1 - rhythmChance), trials = std::log(130.0);
@@ -942,6 +971,8 @@ namespace camera
 		{
 			uint32_t id = 0;
 			std::deque<std::pair<double, Vector>> samples;
+			Vector rested;
+			double moved = -1e300;
 		};
 
 		struct DotTable
@@ -1075,6 +1106,8 @@ namespace camera
 		double crowd = 0;
 
 		bool aligned = false, announce = false, immediate = false;
+		double alignedSince = -1e300, rivalAt = -1e300;
+		Estimate rival;
 		Estimate current;
 		double rate = 0, rateWindow = widestRate;
 		double sigmaHand = -1, sigmaFoot = -1, miss = -1;
@@ -1131,6 +1164,11 @@ namespace camera
 
 		void rememberRotors();
 		const Rotor* rotorOf(int k) const;
+		bool flashes() const;
+		void flashRhythm(const Estimate& e, const std::vector<Sight>& list, const std::vector<int>& owners, double span, Rhythm& out, std::vector<char>* inPeaks) const;
+		bool onlyFlashes() const;
+		double flashWidth() const;
+		double shortExposure = 0.0005;
 		void drainGlow();
 		void followGlow(const WaitingFrame& frame);
 		void keepGlow(const WaitingFrame& frame);
@@ -1185,6 +1223,7 @@ namespace camera
 		void evaluate(Candidate& c);
 		bool far(const Estimate& a, const Estimate& b, double part = 1) const;
 		bool nearDevices(const Estimate& e, double reach = handReach) const;
+		bool possible(const Estimate& e) const;
 		void decide();
 		bool stationFits(Candidate& c, int k, double& evidence);
 		bool trusted(const Candidate& c) const;
@@ -1205,6 +1244,21 @@ namespace camera
 		void fill(Alignment& out) const;
 		Status status() const;
 	};
+
+	bool Solver::Core::flashes() const
+	{
+		return std::any_of(places.begin(), places.end(), [](const Place& p) { return p.flash; });
+	}
+
+	bool Solver::Core::onlyFlashes() const
+	{
+		return !places.empty() && std::all_of(places.begin(), places.end(), [](const Place& p) { return p.flash; });
+	}
+
+	double Solver::Core::flashWidth() const
+	{
+		return std::min(0.8, (flashSeconds + shortExposure) * ticksPerSecond / flashTicks);
+	}
 
 	void Solver::Core::clearSights()
 	{
@@ -1257,7 +1311,7 @@ namespace camera
 		std::vector<Rotor> next;
 		for (int k = 0; k < static_cast<int>(places.size()); k++)
 		{
-			if (!places[k].used() || !rhythm.channel[k] || rhythm.hits[k] < 8)
+			if (!places[k].used() || places[k].flash || !rhythm.channel[k] || rhythm.hits[k] < 8)
 				continue;
 			const double turns = turnRate(channelTicks[rhythm.channel[k] - 1], rhythm.rate);
 			const double middle = (rhythm.peak[k].bin + 0.5 * rhythmWindow) / rhythmBins;
@@ -1323,7 +1377,7 @@ namespace camera
 	const Rotor* Solver::Core::rotorOf(int k) const
 	{
 		for (const Rotor& r : rotors)
-			if (r.id == places[k].id && r.channel == (places[k].channel ? places[k].channel : r.channel))
+			if (r.id == places[k].id && !places[k].flash && r.channel == (places[k].channel ? places[k].channel : r.channel))
 				return &r;
 		return nullptr;
 	}
@@ -2030,6 +2084,8 @@ namespace camera
 			rhythm.peak[k].bin = (static_cast<int>(std::floor(at + 0.5)) + rhythmBins) % rhythmBins;
 		}
 		aligned = immediate = announce = returned = true;
+		alignedSince = now;
+		rivalAt = -1e300;
 		savedReady = false;
 		stage = Stage::Idle;
 		work = Work::Idle;
@@ -2230,6 +2286,8 @@ namespace camera
 
 	bool Solver::Core::recognised(const Sight& s, int k) const
 	{
+		if (places[k].flash)
+			return true;
 		if (!rhythm.channel[k] || rhythm.hits[k] < 3)
 			return !rhythm.channel[k] && rhythm.count[k] == 0;
 		return inPeak(beatOf(s.headset - rhythm.origin, inStation(current, s, k), 0, false), turnRate(channelTicks[rhythm.channel[k] - 1], rhythm.rate), rhythm.peak[k], 3);
@@ -2479,7 +2537,8 @@ namespace camera
 					continue;
 				s.direction = s.rotation * (turned * s.ray);
 				s.origin = p + s.rotation * (s.lens - (aligned ? current.head : constants.head));
-				s.evidence = spot.area > profile.sweepArea ? -2.5 : 0.5;
+				s.evidence = spot.area > profile.sweepArea && !flashes() ? -2.5 : 0.5;
+				s.area = spot.area;
 				s.cell = frame.slot * 49 + std::clamp(static_cast<int>(spot.y * 7 / lens.height), 0, 6) * 7 + std::clamp(static_cast<int>(spot.x * 7 / lens.width), 0, 6);
 				shot.sights.push_back(s);
 			}
@@ -2548,7 +2607,10 @@ namespace camera
 				}
 			}
 			double steady = std::lgamma(looked + 1.0) - std::lgamma(seen + 1.0) - std::lgamma(looked - seen + 1.0) + seen * std::log(0.03) + (looked - seen) * std::log(0.97);
-			s.evidence += steady + std::log(looked + 1.0);
+			if (flashes())
+				s.evidence -= seen > mostSteady * looked ? 5.0 : 0.0;
+			else
+				s.evidence += steady + std::log(looked + 1.0);
 			if (s.evidence > keepEvidence)
 				fresh.push_back(&s);
 		}
@@ -2670,7 +2732,7 @@ namespace camera
 		for (int k = 0; k < stations; k++)
 		{
 			out.count[k] = count[k];
-			if (count[k] > 0 && (places[k].ticks() || unknown++ < 4))
+			if (count[k] > 0 && !places[k].flash && (places[k].ticks() || unknown++ < 4))
 				options[k] = choices(k, labels);
 		}
 		out.step = 0.0076 / (std::max(1.0, last - first) / 0.0195) / ppm;
@@ -2702,7 +2764,16 @@ namespace camera
 			out.station = station;
 			out.channel = channel;
 		}
-		out.score = best - std::log(std::max(1.0, half * 0.5));
+		const bool rotors = std::any_of(options.begin(), options.end(), [](const std::vector<int>& o) { return !o.empty(); });
+		out.score = rotors ? best - std::log(std::max(1.0, half * 0.5)) : 0;
+		if (flashes())
+		{
+			flashRhythm(e, list, owners, std::max(1.0, last - first), out, inPeaks);
+			if (inPeaks)
+				for (size_t i = 0; i < list.size(); i++)
+					if (owners[i] >= 0 && places[owners[i]].flash)
+						(*inPeaks)[i] = 1;
+		}
 		for (int k = 0; k < stations; k++)
 		{
 			if (!out.channel[k])
@@ -2718,10 +2789,107 @@ namespace camera
 		return out;
 	}
 
+	void Solver::Core::flashRhythm(const Estimate& e, const std::vector<Sight>& list, const std::vector<int>& owners, double span, Rhythm& out, std::vector<char>* inPeaks) const
+	{
+		struct Light
+		{
+			int station;
+			std::vector<double> all, big;
+		};
+		if (&list == &snapshot && sights.size() > snapshot.size())
+		{
+			// the search only looks at a part of the sights, there are not enough flashes in it
+			std::vector<Sight> every;
+			for (const Sight& s : sights)
+				if (s.time >= snapshot.front().time && s.time <= snapshot.back().time && s.evidence > goodEvidence)
+					every.push_back(s);
+			std::vector<int> whose(every.size());
+			double angle;
+			for (size_t i = 0; i < every.size(); i++)
+				whose[i] = nearest(e, every[i], 1.2 * degree, angle);
+			return flashRhythm(e, every, whose, span, out, nullptr);
+		}
+		std::vector<Light> lights;
+		for (int k = 0; k < static_cast<int>(places.size()); k++)
+		{
+			if (!places[k].flash || !out.count[k])
+				continue;
+			// how big it is depends on the camera and on the distance
+			Light light{ k, {}, {} };
+			for (int slot = 0; slot < maxCameras; slot++)
+			{
+				std::vector<float> areas;
+				for (size_t i = 0; i < list.size(); i++)
+					if (owners[i] == k && list[i].cell / 49 == slot)
+						areas.push_back(list[i].area);
+				if (areas.empty())
+					continue;
+				std::nth_element(areas.begin(), areas.begin() + static_cast<std::ptrdiff_t>(areas.size() / 2), areas.end());
+				const double usual = std::max(6.0f, areas[areas.size() / 2]);
+				for (size_t i = 0; i < list.size(); i++)
+				{
+					if (owners[i] != k || list[i].cell / 49 != slot || list[i].twin)
+						continue;
+					light.all.push_back(list[i].headset - out.origin);
+					if (list[i].area > flashGrowth * usual)
+						light.big.push_back(list[i].headset - out.origin);
+				}
+			}
+			lights.push_back(std::move(light));
+		}
+		const double width = flashWidth(), step = std::max(0.25 * width / (120.0 * span) / ppm, 0.05);
+		const int half = static_cast<int>(flashRate / step);
+		constexpr int bins = 60;
+		const int wide = std::max(1, static_cast<int>(std::ceil(width * bins)));
+		double best = 0;
+		for (int i = -half; i <= half; i++)
+		{
+			const double r = step * i;
+			// the flashes of all stations are less than a tenth of a turn apart, so one window is enough
+			std::vector<std::array<int, 2 * bins>> all(lights.size()), big(lights.size());
+			for (size_t l = 0; l < lights.size(); l++)
+			{
+				all[l].fill(0);
+				big[l].fill(0);
+				for (double t : lights[l].big)
+					big[l][std::min(bins - 1, static_cast<int>(flashPhase(t, r) * bins))]++;
+				for (double t : lights[l].all)
+					all[l][std::min(bins - 1, static_cast<int>(flashPhase(t, r) * bins))]++;
+				std::copy_n(all[l].begin(), bins, all[l].begin() + bins);
+				std::copy_n(big[l].begin(), bins, big[l].begin() + bins);
+			}
+			for (int b = 0; b < bins; b++)
+			{
+				double total = 0;
+				std::array<double, maxStations> score{};
+				std::array<int, maxStations> hits{};
+				for (size_t l = 0; l < lights.size(); l++)
+				{
+					const int in = std::accumulate(big[l].begin() + b, big[l].begin() + b + wide, 0);
+					const int usual = std::accumulate(all[l].begin() + b, all[l].begin() + b + wide, 0);
+					hits[l] = in;
+					// the pictures come at a few phases only, so the window may hold more of them than its width says
+					score[l] = flashScore(in, static_cast<int>(lights[l].big.size()), std::max(width, static_cast<double>(usual) / static_cast<double>(lights[l].all.size())));
+					total += std::max(0.0, score[l]);
+				}
+				if (total <= best)
+					continue;
+				best = total;
+				for (size_t l = 0; l < lights.size(); l++)
+				{
+					out.station[lights[l].station] = score[l];
+					out.hits[lights[l].station] = hits[l];
+				}
+			}
+		}
+		// what was tried, at every phase and rate
+		out.score += std::max(0.0, best - std::log(std::max(1.0, 0.5 * half) / width));
+	}
+
 	double Solver::Core::coherent(const Estimate* e, const std::vector<const Sight*>& list, int k, double centreRate, double window, int yaws, int& hits) const
 	{
 		hits = 0;
-		const int ticks = places[k].ticks();
+		const int ticks = places[k].flash ? 0 : places[k].ticks();
 		if (!ticks || list.size() < 4)
 			return 0;
 		double first = 1e300, last = -1e300;
@@ -2775,7 +2943,7 @@ namespace camera
 			out.unexplained[k] = score > 6 && hits >= 5 ? hits : 0;
 			out.misfit[k] = out.unexplained[k] > out.explained[k] || (places[k].ticks() && free.station[k] > std::max(0.0, given.station[k]) + mislabelled);
 			out.misfitting += out.misfit[k];
-			out.fitting += !out.misfit[k] && out.explained[k] >= 2 && given.station[k] > (places[k].ticks() ? 0.0 : unknownStation);
+			out.fitting += !out.misfit[k] && out.explained[k] >= 2 && given.station[k] > (places[k].flash ? -1.0 : places[k].ticks() ? 0.0 : unknownStation);
 		}
 	}
 
@@ -2791,6 +2959,18 @@ namespace camera
 		for (size_t i = first; i < sights.size(); i++)
 			if (sights[i].evidence > goodEvidence)
 				snapshot.push_back(sights[i]);
+		if (flashes())
+		{
+			// 1.0 stations are in most pictures, the last few seconds would fill it all
+			snapshot.clear();
+			std::vector<size_t> usable;
+			for (size_t i = 0; i < sights.size(); i++)
+				if (sights[i].time > std::max(since, now - flashWindow) && sights[i].evidence > goodEvidence)
+					usable.push_back(i);
+			const size_t take = std::min(usable.size(), static_cast<size_t>(maxSearchSights));
+			for (size_t i = 0; i < take; i++)
+				snapshot.push_back(sights[usable[i * usable.size() / take]]);
+		}
 		hypotheses.clear();
 		candidates.clear();
 		item = 0;
@@ -3048,6 +3228,38 @@ namespace camera
 		return !any;
 	}
 
+	// Seen from above, a device that moves is near the head, and no device is more than a storey away. The height itself may
+	// be off: Standable moves the poses of controllers by the height of the floor
+	bool Solver::Core::possible(const Estimate& e) const
+	{
+		bool any = false, near = false;
+		for (const Device& d : devices)
+		{
+			int looked = 0, close = 0, away = 0;
+			for (const auto& s : d.samples)
+			{
+				Quaternion q;
+				Vector p;
+				if (!poseAt(s.first, q, p))
+					continue;
+				const Vector u = e.inHeadset(s.second, s.first) - p;
+				looked++;
+				close += std::hypot(u.x, u.z) < bodyReach;
+				away += std::fabs(u.y) > storey;
+			}
+			if (looked <= 5)
+				continue;
+			if (2 * away > looked)
+				return false;
+			// one that lies on a table says nothing about where the head is
+			if (now - d.moved > heldTime)
+				continue;
+			any = true;
+			near = near || close > 0.8 * looked;
+		}
+		return near || !any;
+	}
+
 	void Solver::Core::evaluate(Candidate& c)
 	{
 		const int stations = static_cast<int>(places.size());
@@ -3075,7 +3287,7 @@ namespace camera
 		{
 			fit.terms.clear();
 			for (size_t i = 0; i < snapshot.size(); i++)
-				if (c.owner[i] >= 0 && (!only || ((*only)[i] && rhythm->possible(c.owner[i]))))
+				if (c.owner[i] >= 0 && (!only || ((*only)[i] && (places[c.owner[i]].flash || rhythm->possible(c.owner[i])))))
 					fit.terms.push_back({ &snapshot[i], c.owner[i], 1.0, 1.0 });
 			if (fit.terms.size() < 3)
 				return false;
@@ -3112,7 +3324,7 @@ namespace camera
 			for (size_t i = 0; i < snapshot.size(); i++)
 			{
 				const int k = c.owner[i];
-				if (k < 0 || !inside[i] || !(rhythm.station[k] > 0))
+				if (k < 0 || !inside[i] || !(places[k].flash ? rhythm.station[k] > -1 : rhythm.station[k] > 0))
 					continue;
 				const Vector& p = snapshot[i].position;
 				int key[4] = { k, static_cast<int>(std::floor(p.x / 0.2)), static_cast<int>(std::floor(p.y / 0.2)), static_cast<int>(std::floor(p.z / 0.2)) };
@@ -3133,7 +3345,16 @@ namespace camera
 		};
 		double fixed = c.saved ? -std::log(4.0) : -2 * unit;
 		fixed -= 0.5 * c.strain;
-		if (!nearDevices(c.estimate))
+		// The flash of a 1.0 station does not say which station it is, and mirrors reflect it. What is worn or held tells them apart
+		// The alignment in use still gets its score: whoever puts the headset down and walks away with a controller has not
+		// made it wrong, and without a score any other place would win against it
+		if (flashes() && !possible(c.estimate))
+		{
+			if (!c.current)
+				return;
+			fixed -= 8;
+		}
+		if (!flashes() && !nearDevices(c.estimate))
 			fixed -= 8;
 		int seenFree, explainedFree;
 		c.bearing = votes(c.rhythm, c.inside, c.seen, c.explained);
@@ -3163,7 +3384,7 @@ namespace camera
 			for (int k = 0; k < static_cast<int>(places.size()); k++)
 				places[k].proven = places[k].proven || (places[k].ticks() && best.rhythm.station[k] > 0);
 		const double scale = std::exp(best.estimate.logScale);
-		bool pass = !best.current && best.score > lockScore && margin > lockMargin && best.seen >= 2 && best.rhythm.score > lockRhythm;
+		bool pass = !best.current && best.score > lockScore && margin > lockMargin && best.seen >= 2 && (best.rhythm.score > lockRhythm || (onlyFlashes() && best.seen >= 3 && std::min(margin, lead) > sureShape));
 		pass = pass && scale > profile.leastScale && scale < profile.mostScale && (best.hand < lockSigma || (!aligned && best.hand < earlySigma && best.score > earlyScore && std::min(margin, lead) > earlyMargin));
 		if (watching && pass)
 		{
@@ -3173,6 +3394,23 @@ namespace camera
 					held = c.score;
 			const double part = disagreeing() ? 0.5 : 1.0;
 			pass = (doubtful() || far(best.estimate, current, part)) && best.score > held + relockLead * part;
+			// All 1.0 stations look the same. With little light a wrong place wins now and then, so it has to win twice, with
+			// new sights in between, against an alignment that was good for a while
+			if (pass && onlyFlashes() && now - alignedSince > settledFor)
+			{
+				const bool again = now - rivalAt < rivalLasts && !far(best.estimate, rival);
+				if (!again)
+				{
+					rival = best.estimate;
+					rivalAt = now;
+				}
+				if (!again || now - rivalAt < rivalPause)
+				{
+					finishSearch(false);
+					nextWatch = std::max(now + 1, rivalAt + rivalPause);
+					return;
+				}
+			}
 		}
 		if (!pass)
 			return finishSearch(false);
@@ -3184,6 +3422,8 @@ namespace camera
 	{
 		if (lead > clearLead)
 			return true;
+		if (flashes())
+			return false;
 		if (lead < leastLead)
 			return false;
 		bool proven = true;
@@ -3320,9 +3560,11 @@ namespace camera
 		rhythm = best.rhythm;
 		quiet = loose = 0;
 		rate = best.rhythm.rate;
-		rateWindow = std::min(widestRate, 3 + 2 * best.rhythm.step);
+		rateWindow = onlyFlashes() ? widestRate : std::min(widestRate, 3 + 2 * best.rhythm.step);
 		sigmaHand = best.hand;
 		aligned = immediate = true;
+		alignedSince = now;
+		rivalAt = -1e300;
 		savedReady = false;
 		doubts = 0;
 		lastSight = snapshot.back().time;
@@ -3334,7 +3576,7 @@ namespace camera
 			places[k].unexplained = verdict.unexplained[k];
 			places[k].expected = 0;
 			places[k].proven = places[k].proven || (lead > clearLead && !verdict.misfit[k] && best.rhythm.station[k] > 0);
-			if (!places[k].channel && best.rhythm.station[k] > 6)
+			if (!places[k].channel && !places[k].flash && best.rhythm.station[k] > 6)
 				places[k].found = best.rhythm.channel[k];
 		}
 		for (size_t i = 0; i < snapshot.size(); i++)
@@ -3467,7 +3709,7 @@ namespace camera
 		else
 			rhythm = rhythmOf(working, batch, owner, workingRate, workingWindow, Labels::Given, &inside);
 		workingRate = std::clamp(rhythm.rate, -widestRate, widestRate);
-		if (round == 1)
+		if (round == 1 && !onlyFlashes())
 			workingWindow = std::min(widestRate, 3 + 2 * rhythm.step);
 		adjustment.terms.clear();
 		std::vector<double> sigmas;
@@ -3484,7 +3726,10 @@ namespace camera
 			double fair = std::max(1.0, count[k] - background * pi * gate * gate);
 			double likely = fair * std::exp(-0.5 * residual[i] * residual[i] / spread) / (2 * pi * spread);
 			if (places[k].ticks())
-				likely *= inside[i] ? rhythmShare / rhythmChance : (1 - rhythmShare) / (1 - rhythmChance);
+			{
+				if (!places[k].flash)
+					likely *= inside[i] ? rhythmShare / rhythmChance : (1 - rhythmShare) / (1 - rhythmChance);
+			}
 			likely *= std::exp(s.evidence - 2.0);
 			double weight = likely / (likely + background);
 			if (weight > 0.01)
@@ -3713,6 +3958,9 @@ namespace camera
 			s.stationsKnown++;
 			bool confirmed = shown && p.used() && p.lastSight > -1e200;
 			s.stationsConfirmed += confirmed;
+			if (p.flash)
+				for (int i = maxStations; i > 0 && !channel; i--)
+					channel = s.channels[i - 1].known || std::any_of(places.begin(), places.end(), [&](const Place& o) { return !o.flash && (o.channel ? o.channel : o.found) == i; }) ? 0 : i;
 			if (!channel)
 				continue;
 			ChannelStatus& c = s.channels[channel - 1];
@@ -3776,6 +4024,9 @@ namespace camera
 			Place p;
 			p.id = list[i].id;
 			p.channel = list[i].channel <= maxStations ? list[i].channel : 0;
+			p.flash = list[i].flash;
+			if (p.flash)
+				p.channel = 0;
 			p.rotation = matrixOf(q);
 			p.position = list[i].pose.translation;
 			p.proven = list[i].proven;
@@ -3788,7 +4039,7 @@ namespace camera
 		for (size_t i = 0; i < next.size(); i++)
 		{
 			for (size_t j = 0; j < c.places.size(); j++)
-				if (c.places[j].id == next[i].id && c.places[j].channel == next[i].channel)
+				if (c.places[j].id == next[i].id && c.places[j].channel == next[i].channel && c.places[j].flash == next[i].flash)
 					old[i] = static_cast<int>(j);
 			if (old[i] < 0)
 				continue;
@@ -4040,6 +4291,11 @@ namespace camera
 			else if (since < 0.1)
 				return;
 		}
+		if (length(sample.position - d->rested) > 0.05)
+		{
+			d->moved = d->samples.empty() ? -1e300 : sample.time;
+			d->rested = sample.position;
+		}
 		d->samples.push_back({ sample.time, sample.position });
 		if (d->samples.size() > static_cast<size_t>(maxDeviceSamples))
 			d->samples.pop_front();
@@ -4081,6 +4337,7 @@ namespace camera
 			c.glowing.clear();
 			c.glows.clear();
 		}
+		c.shortExposure = value.exposureNs * 1e-9;
 		c.started[slot] = true;
 		c.lastStart[slot] = value.startNs;
 		WaitingFrame f;

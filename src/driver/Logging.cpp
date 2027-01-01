@@ -3,13 +3,19 @@
 
 #define _CRT_SECURE_NO_DEPRECATE
 #include "Logging.h"
+#include "Folders.h"
 #include <chrono>
+#include <windows.h>
 
 FILE *LogFile;
 
 void OpenLogFile()
 {
+#ifdef _WIN32
 	LogFile = fopen("spacesync_driver.log", "a");
+#else
+	LogFile = fopen((folders::Data() / "spacesync_driver.log").c_str(), "a");
+#endif
 	if (LogFile == nullptr)
 	{
 		LogFile = stderr;
