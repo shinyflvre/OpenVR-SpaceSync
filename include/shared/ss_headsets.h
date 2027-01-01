@@ -13,7 +13,8 @@ enum {
 	SSL_PIMAX_DREAM_AIR_SE = 6,
 	SSL_PICO_4 = 7,
 	SSL_PICO_4_ENTERPRISE = 8,
-	SSL_PICO_3 = 9
+	SSL_PICO_3 = 9,
+	SSL_PIMAX_DREAM_AIR = 10
 };
 
 #endif

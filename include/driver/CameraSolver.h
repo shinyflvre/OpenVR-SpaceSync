@@ -107,6 +107,7 @@ namespace camera
 		double scale = 1;
 		double sigmaHand = 0, sigmaFoot = 0;
 		uint32_t layout = 0;
+		bool level = true; // false while it is still open how the headset's own world leans
 	};
 
 	enum class State : uint8_t { Searching, Checking, Aligned, Holding };
@@ -124,7 +125,7 @@ namespace camera
 		Hint hint = Hint::NoDevices;
 		ChannelStatus channels[maxStations];
 		int stationsKnown = 0, stationsConfirmed = 0, sightings = 0;
-		double missDegrees = -1, sigmaHand = -1;
+		double missDegrees = -1, sigmaHand = -1, tiltDegrees = 0;
 	};
 
 	struct HeadsetProfile;

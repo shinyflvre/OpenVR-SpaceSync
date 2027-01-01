@@ -7,6 +7,7 @@
 #include "Lighthouse.h"
 #include "Localization.h"
 #include "Theme.h"
+#include "TrackingSystems.h"
 #include "Version.h"
 
 #include <string>
@@ -141,7 +142,7 @@ namespace
 		if (!light.active)
 			return { "Connected", "Headset connected, not in use", "Pick Light Sync Driven to use it", P.textMuted, false };
 		if (st.cameraState == LightSync::CamerasBlocked)
-			return { "Stopped", "The headset cameras are not available", "The SpaceSync app on the headset shows the reason", P.danger, false };
+			return { "Stopped", "The headset cameras are not available", st.local ? "Start Pimax Play and allow desktop apps to use the camera in Windows" : "The SpaceSync app on the headset shows the reason", P.danger, false };
 		if (st.cameraState != LightSync::CamerasRunning)
 			return { "Starting", "Starting the headset cameras", "", P.textMuted, false };
 		if (st.hint == LightSync::NoPose)
@@ -194,6 +195,9 @@ void UserInterface::CollectDevices(VRState& state) const
 			continue;
 
 		std::string system(buffer);
+		vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_SerialNumber_String, buffer, vr::k_unMaxPropertyStringSize);
+		if (IsLighthouse(system, buffer))
+			system = "lighthouse";
 		auto existing = std::find(trackingSystems.begin(), trackingSystems.end(), system);
 		if (existing != trackingSystems.end())
 		{
@@ -1595,7 +1599,7 @@ void UserInterface::RenderSettings()
 		const char* reqTracker = "Requires a tracker on top of your head.";
 		const char* reqNone = "No permanent tracker needed. Drifts over time.";
 		const char* hintLight = "The cameras of your headset watch your base stations and keep your lighthouse devices lined up. No tracker on your head and no calibration.";
-		const char* reqLight = "Requires the SpaceSync app on your headset. For now only for a rooted Galaxy XR.";
+		const char* reqLight = "A Pimax Dream Air works right away. A rooted Galaxy XR needs the SpaceSync app.";
 
 		const float cardH = std::max(cardHeight(cardW, "HMD Driven", hintHmd, reqTracker),
 			cardHeight(cardW, "Lighthouse Driven", hintLighthouse, reqTracker));

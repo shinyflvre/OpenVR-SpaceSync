@@ -358,6 +358,7 @@ namespace camera
 		LayoutBox layout;
 		std::atomic<uint32_t> layouts{ 0 };
 		std::atomic<bool> recording{ false };
+		std::atomic<bool> correctHeadset{ false };
 		Ring<RawDevice, 1024> rawDevices;
 		Ring<RawPlacement, 256> rawPlacements;
 		Ring<HeadEvent, 512> head;

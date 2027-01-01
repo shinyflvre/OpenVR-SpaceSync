@@ -89,7 +89,7 @@ struct LightSync
 			else if (!was && !declined && !compare)
 				active = true;
 			lastConnected = time;
-			if (!paired)
+			if (!paired && !status.local)
 			{
 				paired = true;
 				unsaved = true;

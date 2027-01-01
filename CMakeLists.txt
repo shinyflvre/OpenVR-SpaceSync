@@ -110,6 +110,8 @@ add_library(driver_spacesync SHARED
     "src/driver/CameraSolver.cpp"
     "src/driver/CameraSource.cpp"
     "src/driver/HeadsetProfile.cpp"
+    "src/driver/WorldSolver.cpp"
+    "src/driver/PimaxCameras.cpp"
     ${HEADSET_PROFILES}
 )
 
@@ -118,6 +120,7 @@ target_compile_features(driver_spacesync PRIVATE cxx_std_20)
 target_include_directories(driver_spacesync PRIVATE
     "${CMAKE_SOURCE_DIR}/include/driver"
     "${CMAKE_SOURCE_DIR}/include/shared"
+    "${CMAKE_SOURCE_DIR}/App Module/GalaxyXR/headset"
 )
 
 target_link_libraries(driver_spacesync PRIVATE
@@ -127,7 +130,7 @@ target_link_libraries(driver_spacesync PRIVATE
 )
 
 if (MSVC)
-    target_link_options(driver_spacesync PRIVATE "/DELAYLOAD:ws2_32.dll" "/DELAYLOAD:iphlpapi.dll" "/DELAYLOAD:crypt32.dll" "/DELAYLOAD:bcrypt.dll")
+    target_link_options(driver_spacesync PRIVATE "/DELAYLOAD:ws2_32.dll" "/DELAYLOAD:iphlpapi.dll" "/DELAYLOAD:crypt32.dll" "/DELAYLOAD:bcrypt.dll" "/DELAYLOAD:mfplat.dll" "/DELAYLOAD:mf.dll" "/DELAYLOAD:mfreadwrite.dll" "/DELAYLOAD:setupapi.dll")
     target_link_libraries(driver_spacesync PRIVATE delayimp)
 endif()
 

@@ -15,6 +15,40 @@ static Hook<void(*)(void*, uint32_t, const vr::DriverPose_t &, uint32_t)>
 static Hook<void(*)(void*, uint32_t, const vr::DriverPose_t &, uint32_t)>
 	TrackedDevicePoseUpdatedHook006("IVRServerDriverHost006::TrackedDevicePoseUpdated");
 
+static Hook<bool(*)(void*, const char*, vr::ETrackedDeviceClass, vr::ITrackedDeviceServerDriver*)>
+	TrackedDeviceAddedHook006("IVRServerDriverHost006::TrackedDeviceAdded");
+
+using LayerEyes = const vr::IVRDriverDirectModeComponent::SubmitLayerPerEye_t (&)[2];
+
+static Hook<void(*)(void*, LayerEyes)>
+	SubmitLayerHook("IVRDriverDirectModeComponent009::SubmitLayer");
+
+static bool DetourTrackedDeviceAdded006(void* _this, const char* serial, vr::ETrackedDeviceClass deviceClass, vr::ITrackedDeviceServerDriver* device)
+{
+	const bool added = TrackedDeviceAddedHook006.originalFunc(_this, serial, deviceClass, device);
+	if (added)
+		g_server.DeviceAdded(serial, deviceClass, device);
+	return added;
+}
+
+static void DetourSubmitLayer(void* _this, LayerEyes eyes)
+{
+	vr::IVRDriverDirectModeComponent::SubmitLayerPerEye_t own[2] = { eyes[0], eyes[1] };
+	g_server.ReturnHeadsetPose(own[0].mHmdPose);
+	g_server.ReturnHeadsetPose(own[1].mHmdPose);
+	SubmitLayerHook.originalFunc(_this, own);
+}
+
+bool HookSubmitLayer(void* directMode)
+{
+	if (IHook::Exists(SubmitLayerHook.name))
+		return true;
+	if (!SubmitLayerHook.CreateHookInObjectVTable(directMode, 4, &DetourSubmitLayer))
+		return false;
+	IHook::Register(&SubmitLayerHook);
+	return true;
+}
+
 static void ForwardPose(reference::SendFn originalFunc, void* _this, uint32_t unWhichDevice, const vr::DriverPose_t &newPose, uint32_t unPoseStructSize)
 {
 	if (sizeof(vr::DriverPose_t) != unPoseStructSize)
@@ -61,8 +95,10 @@ static void *DetourGetGenericInterface(void* _this, const char *pchInterfaceVers
 		if (!IHook::Exists(TrackedDevicePoseUpdatedHook006.name))
 		{
 			TrackedDevicePoseUpdatedHook006.CreateHookInObjectVTable(originalInterface, 1, &DetourTrackedDevicePoseUpdated006);
-			IHook::Register(&TrackedDevicePoseUpdatedHook006); 
+			IHook::Register(&TrackedDevicePoseUpdatedHook006);
 		}
+		if (!IHook::Exists(TrackedDeviceAddedHook006.name) && TrackedDeviceAddedHook006.CreateHookInObjectVTable(originalInterface, 0, &DetourTrackedDeviceAdded006))
+			IHook::Register(&TrackedDeviceAddedHook006);
 	}
 
 	return originalInterface;

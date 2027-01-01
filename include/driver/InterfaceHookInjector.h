@@ -8,3 +8,4 @@ static void DetourTrackedDevicePoseUpdated(void* _this, uint32_t unWhichDevice, 
 
 void InjectHooks(vr::IVRDriverContext *pDriverContext);
 void DisableHooks();
+bool HookSubmitLayer(void* directMode);

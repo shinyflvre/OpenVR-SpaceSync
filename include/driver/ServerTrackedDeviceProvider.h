@@ -10,6 +10,8 @@
 #include "LatencyPredictor.h"
 #include "ReferencePoses.h"
 #include "CameraSource.h"
+#include "HeadsetWorld.h"
+#include "TrackingSystems.h"
 #include "StayAligned.h"
 #include "UniverseProbe.h"
 #include "UniverseLock.h"
@@ -21,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 
 class ServerTrackedDeviceProvider : public vr::IServerTrackedDeviceProvider
@@ -54,6 +57,8 @@ public:
 	////// End vr::IServerTrackedDeviceProvider functions
 
 	ServerTrackedDeviceProvider() : server(this) { }
+	void DeviceAdded(const char* serial, vr::ETrackedDeviceClass deviceClass, vr::ITrackedDeviceServerDriver* device);
+	void ReturnHeadsetPose(vr::HmdMatrix34_t& pose);
 	void SetDeviceTransform(const protocol::SetDeviceTransform &newTransform);
 	void SetHmdTracker(const protocol::SetHmdTracker &cmd);
 	void SetSlamSync(const protocol::SetSlamSync &cmd);
@@ -145,6 +150,7 @@ private:
 	std::mutex stationNameMutex;
 	std::map<uint64_t, std::string> stationNames;
 	bool cameraPlaced = false;
+	bool cameraLevel = false;
 	double cameraTime = 0.0;
 	double cameraCompareTime = 0.0;
 	double cameraPlacementTime = 0.0;
@@ -153,6 +159,27 @@ private:
 	camera::Placement cameraShown, cameraTarget;
 	camera::Glide cameraGlide;
 	camera::JumpWatch cameraWatch;
+	camera::JumpWatch::Pose cameraFresh;
+
+	void FindDisplay();
+	bool InHeadsetWorld(uint32_t openVRID);
+	void CorrectHeadsetWorld(vr::DriverPose_t& pose);
+	void StepHeadsetWorld(bool snap, const vr::HmdQuaternion_t& rotation, const vr::HmdVector3d_t& position, double time, double dt);
+
+	std::mutex displayMutex;
+	vr::ITrackedDeviceServerDriver* displayDevice = nullptr;
+	std::set<std::string> headsetWorldSerials;
+	std::atomic<int> inHeadsetWorld[vr::k_unMaxTrackedDeviceCount] = {};
+	bool displayTried = false;
+	int displayTries = 0;
+	std::atomic<bool> poseReturned{ false };
+	std::atomic<double> floorHeight{ 1e9 };
+	camera::HeadsetWorld headsetWorld;
+	camera::PoseReturn poseReturn;
+	vr::HmdVector3d_t cameraHead = { 0, 0, 0 };
+	std::mutex headsetFixMutex;
+	bool headsetFixed = false;
+	camera::Placement headsetFix;
 
 	void RebaseDrift(const stay::Frame& J);
 	void StoreHipSample(const vr::DriverPose_t& pose);

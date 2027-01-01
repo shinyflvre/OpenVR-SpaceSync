@@ -2,7 +2,7 @@
 
 Light Sync has two parts, and a new headset needs both:
 
-* The **module** runs on the headset. It reads the tracking cameras and sends the light spots to the PC. Lives in `App Module/<your headset>`.
+* The **module** runs on the headset. It reads the tracking cameras and sends the light spots to the PC. Lives in `App Module/<your headset>`. Headsets whose cameras are connected to the PC don't need one, the driver reads them itself. For the Pimax Dream Air that is `src/driver/PimaxCameras.cpp`.
 
 * The **profile** is one small file in the PC driver with the numbers of that headset. Lives in `src/driver/profiles`.
 
@@ -23,6 +23,7 @@ If the driver does not know a headset, it uses the generic profile. That one is 
    | Pico 4 | `SSL_PICO_4` = 7 |
    | Pico 4 Enterprise | `SSL_PICO_4_ENTERPRISE` = 8 |
    | Pico 3 | `SSL_PICO_3` = 9 |
+   | Pimax Dream Air | `SSL_PIMAX_DREAM_AIR` = 10 |
 
    A reserved ID only means the number is taken. It still needs a profile and a module. Yours is missing? Add the next free number. Never change or reuse an old one.
 
@@ -60,6 +61,10 @@ Everything is in meters, seconds and radians, only `shortNs` and `longNs` are in
 | `glowArea`, `clearGlowArea` | A base station is at least this big in a long frame, in pixels. The second one is stricter and is used right after Light Sync found the alignment. |
 | `spotNoise` | How exact the middle of a spot is. |
 | `lensNoise` | How exact the lens calibration is. |
+| `leastScale`, `mostScale` | Alignments with a `scale` outside of this range are thrown away. |
+| `widestTilt`, `strangeTilt` | How much the floor of the headset is usually tilted, and from where on it can't be right anymore. |
+| `widestLean` | Only for headsets whose world starts tilted by several degrees, like the Dream Air. Light Sync tries every tilt up to this angle. Costs CPU time until it is found, 0 turns it off. |
+| `correctHeadset` | Also moves the headset itself into a level world with real meters. Only works if the SteamVR driver of the headset runs on the PC and gets its own position back for every image. So far only Pimax. |
 
 The sigma values say how much Light Sync trusts your numbers. If you are not sure, make them bigger. Too small is worse than too big, because then Light Sync trusts a wrong number.
 

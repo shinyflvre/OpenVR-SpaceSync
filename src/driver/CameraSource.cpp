@@ -173,6 +173,7 @@ namespace camera
 
 	void Source::stop()
 	{
+		pimax.stop();
 		link.stop();
 		{
 			std::lock_guard<std::mutex> lock(queueMutex);
@@ -186,8 +187,25 @@ namespace camera
 		}
 	}
 
-	void Source::allowPairing(bool allow) { link.allowPairing(allow); }
-	void Source::wantCameras(bool want) { link.wantCameras(want); }
+	void Source::allowPairing(bool allow) { link.allowPairing(allow && !local); }
+	void Source::wantCameras(bool want)
+	{
+		camerasWanted = want;
+		link.wantCameras(want && !local);
+		if (local)
+			pimax.wantCameras(want);
+	}
+
+	void Source::useLocalCameras()
+	{
+		if (local.exchange(true))
+			return;
+		LOG("Light Sync: the headset cameras are connected to this PC, no app is needed");
+		link.wantCameras(false);
+		pimax.start();
+		pimax.wantCameras(camerasWanted);
+	}
+
 	void Source::connectTo(const std::string& address) { link.connectTo(address); }
 
 	void Source::useMemory(bool use)
@@ -335,6 +353,12 @@ namespace camera
 			lastAddress = link.status().address;
 		}
 		savePairs();
+		if (!local)
+			connected(headset, hello);
+	}
+
+	void Source::connected(const Key& headset, const ssl_hello& hello)
+	{
 		{
 			std::lock_guard<std::mutex> lock(statusMutex);
 			sessions++;
@@ -349,6 +373,12 @@ namespace camera
 
 	void Source::onLens(const ssl_camera& c)
 	{
+		if (!local)
+			lens(c);
+	}
+
+	void Source::lens(const ssl_camera& c)
+	{
 		static_assert(SSL_GRID == lensGrid);
 		Message m;
 		m.kind = Message::LensGrid;
@@ -362,7 +392,13 @@ namespace camera
 		post(std::move(m));
 	}
 
-	void Source::onSpots(const ssl_spots& frame, const ssl_spot* spots, const ClockFit& clock)
+	void Source::onSpots(const ssl_spots& frame, const ssl_spot* list, const ClockFit& clock)
+	{
+		if (!local)
+			spots(frame, list, clock);
+	}
+
+	void Source::spots(const ssl_spots& frame, const ssl_spot* spots, const ClockFit& clock)
 	{
 		static_assert(sizeof(Spot) == sizeof(ssl_spot) && SSL_MAX_SPOTS == maxSpots);
 		Message m;
@@ -389,6 +425,12 @@ namespace camera
 	}
 
 	void Source::onLost()
+	{
+		if (!local)
+			lost();
+	}
+
+	void Source::lost()
 	{
 		Message m;
 		m.kind = Message::Lost;
@@ -464,6 +506,7 @@ namespace camera
 				headsetKnown = true;
 				profile = &profileOf(m.type);
 				LOG("Light Sync: headset type %u, profile \"%s\"", static_cast<unsigned>(m.type), profile->name);
+				exchange.correctHeadset.store(profile->correctHeadset);
 				loadLearned();
 			}
 			nextFrames = Now() + FrameSeconds;
@@ -561,6 +604,22 @@ namespace camera
 			sight.saved();
 		else
 			LOG("Light Sync: the base station positions seen by the cameras could not be saved");
+	}
+
+	void Source::saveChannels(const Status& s)
+	{
+		if (!heldFrame || s.state != State::Aligned)
+			return;
+		bool fresh = false;
+		for (const Station& t : rawStations)
+		{
+			if (t.channel < 1 || t.channel > maxStations)
+				continue;
+			const ChannelStatus& c = s.channels[t.channel - 1];
+			fresh = (c.proven && c.confirmed && memory.confirm(t.id, t.channel)) || fresh;
+		}
+		if (fresh && !WriteWhole(folder / "stations.txt", memory.text()))
+			LOG("Light Sync: the base station channels could not be saved");
 	}
 
 	void Source::loadMemory()
@@ -678,6 +737,7 @@ namespace camera
 			auto it = sighted.find(s.id);
 			const Vector v = it == sighted.end() ? Vector{} : it->second;
 			s.pose.translation = { s.pose.translation.x + v.x, s.pose.translation.y + v.y, s.pose.translation.z + v.z };
+			s.proven = s.channel && memory.channel(s.id) == s.channel && placed.agreed.count(s.id);
 			record.sight(s.channel, v);
 		}
 		solver->stations(list.data(), static_cast<int>((std::min)(list.size(), static_cast<size_t>(maxStations))));
@@ -687,7 +747,7 @@ namespace camera
 	{
 		if (frameCounts.empty())
 		{
-			const LinkStatus l = link.status();
+			const LinkStatus l = linkStatus();
 			if (l.phase == LinkPhase::Connected && !noFrames)
 				LOG("Light Sync: connected, but no frames arrive (%s, camera state %d)", l.clockSigma > 0.0 && l.clockSigma < 1.0 ? "clock is fine" : "the headset does not answer the pings", l.cameraState);
 			noFrames = l.phase == LinkPhase::Connected;
@@ -730,6 +790,8 @@ namespace camera
 		{
 			LOG("Light Sync: %s (%d of %d base stations confirmed, %d sightings, expected error at the hands %.1f cm)",
 				StateName(s.state), s.stationsConfirmed, s.stationsKnown, s.sightings, s.sigmaHand * 100.0);
+			if (profile && profile->widestLean > 0.0 && s.state == State::Aligned)
+				LOG("Light Sync: the headset's own world leans by about %.1f degrees", solver->leanDegrees());
 			loggedState = s.state;
 		}
 		if (now >= nextFrames)
@@ -741,6 +803,7 @@ namespace camera
 		Learned l;
 		if (s.state == State::Aligned && solver->learned(l) && l.delaySigma > 0.0 && l.delaySigma < LeadSigma)
 			exchange.headLead.store(l.delay);
+		saveChannels(s);
 		{
 			std::lock_guard<std::mutex> lock(statusMutex);
 			shared = s;
@@ -769,7 +832,7 @@ namespace camera
 			try
 			{
 				loadMemory();
-				solver = std::make_unique<Solver>();
+				solver = std::make_unique<WorldSolver>();
 				lastValid = false;
 				record.open(folder / "record", Now());
 				if (headsetKnown)
@@ -827,11 +890,14 @@ namespace camera
 					if (solver->step(now, a))
 					{
 						if (a.immediate)
-							LOG("Light Sync: new alignment taken at once, expected error at the hands %.1f cm, scale %.4f", a.sigmaHand * 100.0, a.scale);
+							LOG("Light Sync: %s, expected error at the hands %.1f cm, scale %.4f", a.level ? "new alignment taken at once" : "alignment for now, the lean of the headset's world is still open", a.sigmaHand * 100.0, a.scale);
 						a.layout = given.number;
 						record.result(a, now);
-						last = a;
-						lastValid = unsaved = true;
+						if (a.level)
+						{
+							last = a;
+							lastValid = unsaved = true;
+						}
 						exchange.alignment.publish(a);
 					}
 					if (now >= nextReport)
@@ -867,7 +933,8 @@ namespace camera
 
 	void Source::status(protocol::LightSyncStatus& out) const
 	{
-		LinkStatus l = link.status();
+		LinkStatus l = linkStatus();
+		out.local = local;
 		out.link = static_cast<int32_t>(l.phase);
 		out.cameraState = l.cameraState;
 		out.cameraReason = l.cameraReason;

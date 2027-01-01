@@ -4,6 +4,7 @@
 #pragma once
 
 #include "PoseMath.h"
+#include "TrackingSystems.h"
 
 #include <openvr_driver.h>
 #include <windows.h>
@@ -199,7 +200,7 @@ namespace universe
 			Kind kind = Ignored;
 			if (id == hmdID)
 				kind = Hmd;
-			else if (system == "lighthouse")
+			else if (IsLighthouse(system, serial))
 				kind = cls == vr::TrackedDeviceClass_TrackingReference ? Base : Device;
 			bool changed = kind != d.kind || serial != d.serial;
 			d.kind = kind;

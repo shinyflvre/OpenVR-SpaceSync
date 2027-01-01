@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <istream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -40,6 +41,7 @@ namespace camera
 			universe::Frame into;
 			double furthest = 0.0;
 			int moved = 0;
+			std::set<uint64_t> agreed;
 		};
 
 		static constexpr double settleSeconds = 20.0;
@@ -55,6 +57,22 @@ namespace camera
 		{
 			auto it = known.find(id);
 			return it == known.end() ? 0.0 : it->second.count;
+		}
+
+		// the channel the cameras have confirmed for this station, 0 if none yet
+		int channel(uint64_t id) const
+		{
+			auto it = known.find(id);
+			return it == known.end() ? 0 : it->second.channel;
+		}
+
+		bool confirm(uint64_t id, int channel)
+		{
+			auto it = known.find(id);
+			if (it == known.end() || channel < 1 || channel > maxStations || it->second.channel == channel)
+				return false;
+			it->second.channel = channel;
+			return true;
 		}
 
 		double leastCount() const
@@ -120,6 +138,7 @@ namespace camera
 				if (!strange(id, target))
 				{
 					out.places[id] = it->second;
+					out.agreed.insert(id);
 					doubts.erase(id);
 					continue;
 				}
@@ -304,6 +323,11 @@ namespace camera
 				write(out, f);
 				out << '\n';
 			}
+			out << "channels";
+			for (const auto& [id, k] : known)
+				if (k.channel)
+					out << ' ' << id << ' ' << k.channel;
+			out << '\n';
 			return out.str();
 		}
 
@@ -338,6 +362,11 @@ namespace camera
 					return false;
 				fresh.last[id] = f;
 			}
+			uint64_t id = 0;
+			int channel = 0;
+			if (in >> title && title == "channels")
+				while (in >> id >> channel)
+					fresh.confirm(id, channel);
 			*this = fresh;
 			return true;
 		}
@@ -348,6 +377,7 @@ namespace camera
 			universe::Frame pose;
 			double count = 1.0;
 			uint32_t recentCount = 0;
+			int channel = 0;
 			std::array<universe::Frame, 3> recent;
 		};
 

@@ -7,9 +7,11 @@
 #include "CameraLink.h"
 #include "CameraRecord.h"
 #include "HeadsetProfile.h"
+#include "PimaxCameras.h"
 #include "Protocol.h"
 #include "StationMemory.h"
 #include "StationSight.h"
+#include "WorldSolver.h"
 
 #include <condition_variable>
 #include <deque>
@@ -39,9 +41,23 @@ namespace camera
 		void realign();
 		void forget();
 		void stations(const std::vector<Station>& list);
+		void useLocalCameras();
 		void status(protocol::LightSyncStatus& out) const;
 
 	private:
+		// Cameras on this PC go the same way as the ones from the headset app.
+		struct LocalEars : LinkListener
+		{
+			explicit LocalEars(Source& s) : source(s) {}
+			void onConnected(const Key& headset, bool, const ssl_hello& hello) override { source.connected(headset, hello); }
+			void onLens(const ssl_camera& lens) override { source.lens(lens); }
+			void onSpots(const ssl_spots& frame, const ssl_spot* spots, const ClockFit& clock) override { source.spots(frame, spots, clock); }
+			void onRealign() override {}
+			void onLost() override { source.lost(); }
+			void onLog(const char* text) override { source.onLog(text); }
+			Source& source;
+		};
+
 		struct LensData
 		{
 			Lens lens;
@@ -72,6 +88,12 @@ namespace camera
 		void onLost() override;
 		void onLog(const char* text) override;
 
+		void connected(const Key& headset, const ssl_hello& hello);
+		void lens(const ssl_camera& lens);
+		void spots(const ssl_spots& frame, const ssl_spot* spots, const ClockFit& clock);
+		void lost();
+		LinkStatus linkStatus() const { return local.load() ? pimax.status() : link.status(); }
+
 		void post(Message message);
 		void solve();
 		void take(Message& message);
@@ -82,6 +104,7 @@ namespace camera
 		void loadLearned();
 		void saveLearned();
 		void saveSight();
+		void saveChannels(const Status& s);
 		void loadMemory();
 		void placeStations();
 		void startOver(const universe::Frame& change);
@@ -91,6 +114,10 @@ namespace camera
 
 		Exchange& exchange;
 		CameraLink link;
+		LocalEars ears{ *this };
+		PimaxCameras pimax{ ears };
+		std::atomic<bool> local{ false };
+		std::atomic<bool> camerasWanted{ false };
 		std::filesystem::path folder;
 		std::string name;
 
@@ -104,7 +131,7 @@ namespace camera
 		bool restart = false;
 		bool quit = false;
 
-		std::unique_ptr<Solver> solver;
+		std::unique_ptr<WorldSolver> solver;
 		Key current{};
 		const HeadsetProfile* profile = nullptr;
 		bool headsetKnown = false;

@@ -7,6 +7,7 @@
 #include "Configuration.h"
 #include "IPCClient.h"
 #include "Sound.h"
+#include "TrackingSystems.h"
 
 #include <string>
 #include <vector>
@@ -143,7 +144,7 @@ static std::string GetDeviceTrackingSystem(uint32_t id)
 {
 	char system[vr::k_unMaxPropertyStringSize] = {};
 	vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_TrackingSystemName_String, system, vr::k_unMaxPropertyStringSize);
-	return std::string(system);
+	return IsLighthouse(system, GetDeviceSerial(id)) ? "lighthouse" : std::string(system);
 }
 
 bool IsCalibrationCandidate(uint32_t id)
@@ -1325,6 +1326,7 @@ static void UpdateLightSync(CalibrationContext &ctx)
 
 	protocol::Request req(protocol::RequestSetLightSync);
 	req.setLightSync = light.request(ThisComputer());
+	req.setLightSync.floorHeight = vr::VRSystem() ? -vr::VRSystem()->GetRawZeroPoseToStandingAbsoluteTrackingPose().m[1][3] : 1e9;
 	Driver.SendBlocking(req);
 	if (light.unsaved)
 		SaveLightSync(light);
@@ -1395,7 +1397,6 @@ static void RestoreChaperone(CalibrationContext &ctx)
 
 void ScanAndApplyProfile(CalibrationContext &ctx)
 {
-	char buffer[vr::k_unMaxPropertyStringSize];
 	UpdateLightSync(ctx);
 	if (ctx.lightSync.active)
 	{
@@ -1456,10 +1457,8 @@ void ScanAndApplyProfile(CalibrationContext &ctx)
 
 		if (ctx.enabled && id != vr::k_unTrackedDeviceIndex_Hmd)
 		{
-			vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-			vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_TrackingSystemName_String, buffer, vr::k_unMaxPropertyStringSize, &err);
-
-			if (err == vr::TrackedProp_Success && std::string(buffer) == ctx.targetTrackingSystem)
+			const std::string system = GetDeviceTrackingSystem(id);
+			if (!system.empty() && system == ctx.targetTrackingSystem)
 			{
 				// Head tracker stays raw while it drives the headset, in follow mode it's aligned like the rest.
 				bool isHeadTracker = headTrackerProfile && deviceClass == vr::TrackedDeviceClass_GenericTracker && id == ctx.targetID;
@@ -1502,9 +1501,8 @@ void ScanAndApplyProfile(CalibrationContext &ctx)
 
 		if (sync)
 		{
-			vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-			vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_TrackingSystemName_String, buffer, vr::k_unMaxPropertyStringSize, &err);
-			sync = err == vr::TrackedProp_Success && std::string(buffer) != ctx.targetTrackingSystem;
+			const std::string system = GetDeviceTrackingSystem(id);
+			sync = !system.empty() && system != ctx.targetTrackingSystem;
 		}
 
 		protocol::Request req(protocol::RequestSetSlamSync);

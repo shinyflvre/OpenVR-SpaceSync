@@ -4,6 +4,7 @@
 #pragma once
 
 #include "PoseMath.h"
+#include "TrackingSystems.h"
 
 #include <openvr_driver.h>
 
@@ -376,7 +377,7 @@ namespace universe
 				serial = vr::VRProperties()->GetStringProperty(c, vr::Prop_SerialNumber_String, &err);
 			}
 			d.serial = serial;
-			if (id == hmdID || system != "lighthouse")
+			if (id == hmdID || !IsLighthouse(system, serial))
 				d.kind = Ignored;
 			else
 				d.kind = cls == vr::TrackedDeviceClass_TrackingReference ? Base : Device;

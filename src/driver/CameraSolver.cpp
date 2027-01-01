@@ -37,7 +37,7 @@ namespace camera
 		constexpr double widestRate = 60.0;
 
 		constexpr double noiseTime = 0.005;
-		constexpr double widestTilt = 1.0 * degree, knownTilt = 0.5 * degree, strangeTilt = 2.0 * degree;
+		constexpr double knownTilt = 0.5 * degree;
 		constexpr double restatedPlace = 0.12, restatedTurn = 3.0 * degree;
 		constexpr double nodeSpacing = 20.0, windowLength = 600.0;
 		constexpr double savedYaw = 1.0 * degree, savedPlace = 0.05, enoughSights = 60.0, keptYaw = 0.4 * degree, keptPlace = 0.03;
@@ -47,12 +47,11 @@ namespace camera
 		constexpr int pairSamples = 24000, topCandidates = 40, topHypotheses = 6000;
 		constexpr long dotTestsPerStep = 1500000;
 		constexpr double lockScore = 16.0, lockMargin = 9.0, lockRhythm = 5.0, lockStation = 3.5, lockSigma = 0.10, relockLead = 20.0;
-		constexpr double earlySigma = 0.22, earlyMargin = 15.0, settledSigma = 0.05, usualDistance = 3.0, earlyPause = 1.0, earlyTime = 20.0;
+		constexpr double earlySigma = 0.22, earlyScore = 22.0, earlyMargin = 15.0, settledSigma = 0.05, usualDistance = 3.0, earlyPause = 1.0, earlyTime = 20.0;
 		constexpr double clearLead = 20.0, leastLead = -10.0, mislabelled = 6.0, unknownStation = 4.0;
-		constexpr int lockHits = 8, patientHits = 80, patientSearches = 8;
-		constexpr double leastScale = 0.91, mostScale = 1.06;
+		constexpr int lockHits = 8, patientHits = 80, patientSearches = 16;
 		constexpr double stationFree = 2.0;
-		constexpr double searchPause = 1.0, refreshPause = 5.0, watchPause = 20.0, holdAfter = 10.0;
+		constexpr double searchPause = 0.4, refreshPause = 5.0, watchPause = 20.0, watchRetry = 1.0, holdAfter = 10.0;
 		constexpr double sightingShare = 0.0144, quietLimit = 6.0;
 		constexpr double fitGate = 1.5 * degree, looseMost = 3.0 * degree, exactYaw = 0.05 * degree, exactPlace = 0.002;
 		constexpr double undoYaw = 1.5 * degree, undoPlace = 0.05, undoTime = 0.5;
@@ -378,7 +377,7 @@ namespace camera
 		{
 			Vector turn, turnSigma, head, headSigma;
 			double delay = 0, delaySigma = 0.015, logScale = 0, scaleSigma = 0.035;
-			double tiltX = 0, tiltZ = 0, tiltSigma = widestTilt;
+			double tiltX = 0, tiltZ = 0, tiltSigma = 1.0 * degree;
 			double spotNoise = 0, lensNoise = 0;
 		};
 
@@ -1047,7 +1046,7 @@ namespace camera
 		Learned constants = profile.start;
 		Learned settled;
 		bool improved = false, forgotten = false;
-		double tiltX = 0, tiltZ = 0, tiltSigma = widestTilt, settledTiltX = 0, settledTiltZ = 0;
+		double tiltX = 0, tiltZ = 0, tiltSigma = profile.widestTilt, settledTiltX = 0, settledTiltZ = 0;
 		bool settledTilt = false;
 
 		std::array<LensTable, maxCameras> lensTables;
@@ -2052,7 +2051,7 @@ namespace camera
 		constants = withFloor(settled);
 		tiltX = settledTiltX;
 		tiltZ = settledTiltZ;
-		tiltSigma = settledTilt ? knownTilt : widestTilt;
+		tiltSigma = settledTilt ? knownTilt : profile.widestTilt;
 	}
 
 	void Solver::Core::clearAlignment()
@@ -2096,7 +2095,7 @@ namespace camera
 		epochReady = false;
 		started.fill(false);
 		tiltX = tiltZ = 0;
-		tiltSigma = widestTilt;
+		tiltSigma = profile.widestTilt;
 	}
 
 	void Solver::Core::unknownJump(uint32_t newEpoch)
@@ -2252,11 +2251,11 @@ namespace camera
 		moveTilt(settledTiltX, settledTiltZ);
 		double leanX = 0, leanZ = 0;
 		moveTilt(leanX, leanZ);
-		const bool strange = std::hypot(leanX, leanZ) > strangeTilt;
-		if (strange || std::hypot(tiltX, tiltZ) > strangeTilt || std::hypot(settledTiltX, settledTiltZ) > strangeTilt)
+		const bool strange = std::hypot(leanX, leanZ) > profile.strangeTilt;
+		if (strange || std::hypot(tiltX, tiltZ) > profile.strangeTilt || std::hypot(settledTiltX, settledTiltZ) > profile.strangeTilt)
 		{
 			tiltX = tiltZ = settledTiltX = settledTiltZ = 0;
-			tiltSigma = widestTilt;
+			tiltSigma = profile.widestTilt;
 			settledTilt = false;
 		}
 		auto moveEstimate = [&](Estimate& e)
@@ -3165,7 +3164,7 @@ namespace camera
 				places[k].proven = places[k].proven || (places[k].ticks() && best.rhythm.station[k] > 0);
 		const double scale = std::exp(best.estimate.logScale);
 		bool pass = !best.current && best.score > lockScore && margin > lockMargin && best.seen >= 2 && best.rhythm.score > lockRhythm;
-		pass = pass && scale > leastScale && scale < mostScale && (best.hand < lockSigma || (!aligned && best.hand < earlySigma && std::min(margin, lead) > earlyMargin));
+		pass = pass && scale > profile.leastScale && scale < profile.mostScale && (best.hand < lockSigma || (!aligned && best.hand < earlySigma && best.score > earlyScore && std::min(margin, lead) > earlyMargin));
 		if (watching && pass)
 		{
 			double held = 0;
@@ -3380,7 +3379,7 @@ namespace camera
 		stage = Stage::Idle;
 		nextSearch = now + searchPause;
 		if (aligned)
-			nextWatch = std::max(nextWatch, now + searchPause);
+			nextWatch = std::max(nextWatch, now + watchRetry);
 	}
 
 	void Solver::Core::beginRefresh()
@@ -3609,7 +3608,7 @@ namespace camera
 		}
 		learnForecast();
 		const double scale = std::exp(current.logScale);
-		if ((misfitting > 0 && misfitting >= std::max(1, fitting) && verdict.misfitting > 0) || scale < leastScale - 0.02 || scale > mostScale + 0.02)
+		if ((misfitting > 0 && misfitting >= std::max(1, fitting) && verdict.misfitting > 0) || scale < profile.leastScale - 0.02 || scale > profile.mostScale + 0.02)
 			doubts++;
 		else
 			doubts = 0;
@@ -3728,6 +3727,7 @@ namespace camera
 		s.sightings = explained;
 		s.missDegrees = shown ? miss : -1;
 		s.sigmaHand = shown ? sigmaHand : -1;
+		s.tiltDegrees = shown ? std::hypot(current.tiltX, current.tiltZ) / degree : 0;
 		return s;
 	}
 
@@ -4099,6 +4099,8 @@ namespace camera
 
 	void Solver::useProfile(const HeadsetProfile& value)
 	{
+		if (core->tiltSigma == core->profile.widestTilt)
+			core->tiltSigma = value.widestTilt;
 		core->profile = value;
 		core->constants = withFloor(HeadsetProfile{}.start);
 		useLearned(value.start);

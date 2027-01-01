@@ -22,19 +22,21 @@ It is a fork of Nyabsi's [OpenVR SpaceOverride](https://github.com/Nyabsi/OpenVR
 
 Both modes share the same calibration. Switching is one checkbox and does not require recalibration.
 
-## Light Sync (beta, Galaxy XR)
+## Light Sync (beta, Galaxy XR and Pimax Dream Air)
 
 **Light Sync Driven** works like Follow SLAM HMD, but without a tracker on your head. The headset's own tracking cameras see the light of your base stations, and SpaceSync works out the alignment from that. There is nothing to calibrate: put the headset on, look around the room and wait until the circle says Aligned.
 
 What you need:
 
-* A rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Other headsets are not supported yet. Want to add yours? See [LightSyncReadme.md](LightSyncReadme.md).
+* A Pimax Dream Air with SLAM tracking. No app and no pairing, just pick **Light Sync Driven**. The Dream Air SE should work the same way, but nobody has tested it yet.
+
+* Or a rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Other headsets are not supported yet. Want to add yours? See [LightSyncReadme.md](LightSyncReadme.md).
 
 * Base stations 2.0. At least two of them should be in view of the headset now and then.
 
-* PC and headset in the same network. No cable needed.
+* Galaxy XR only: PC and headset in the same network. No cable needed.
 
-How to set it up:
+How to set it up on a Galaxy XR:
 
 1. Start SteamVR and open SpaceSync on the PC.
 

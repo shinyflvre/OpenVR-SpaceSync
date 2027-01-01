@@ -13,7 +13,7 @@
 
 namespace protocol
 {
-	const uint32_t Version = 21;
+	const uint32_t Version = 22;
 	const uint32_t MaxReferencePositions = 16;
 	const uint32_t MaxLightSyncHeadsets = 4;
 
@@ -196,6 +196,8 @@ namespace protocol
 		bool compare;
 		bool allowPairing;
 		uint32_t command;
+		// Height of the SteamVR floor in raw tracking coordinates.
+		double floorHeight;
 		char address[16];
 		char computerName[32];
 	};
@@ -215,6 +217,8 @@ namespace protocol
 		bool placed;
 		bool failed;
 		bool otherAligner;
+		// The cameras hang on this PC, there is nothing to pair.
+		bool local;
 		int32_t link;
 		int32_t state;
 		int32_t hint;
