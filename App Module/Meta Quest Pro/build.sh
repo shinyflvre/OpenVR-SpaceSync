@@ -2,12 +2,11 @@
 # set NDK to your android ndk folder first. Makes SpaceSync-QuestPro.zip for Magisk
 set -e
 cd "$(dirname "$0")"
-APP=../GalaxyXR
-bash "$APP/headset/build.sh"
+bash ../Shared/build.sh
 rm -rf build
 mkdir -p build
 cp -r module build/module
-cp "$APP/app/src/main/jniLibs/arm64-v8a/libspacesyncd.so" build/module/spacesyncd
+cp ../Shared/build/libspacesyncd.so build/module/spacesyncd
 cp ../../LICENSE build/module/LICENSE
 cp ../../resources/LICENSES build/module/LICENSES
 # the PC compares module.prop to see if the headset has this very build

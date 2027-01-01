@@ -5,7 +5,8 @@ The headset side of Light Sync for the Quest Pro, as a Magisk module. It starts 
 Needs a Quest Pro with Magisk.
 
 * `module` is the Magisk module.
-* The program itself is the same one the Galaxy XR uses, in `../GalaxyXR/headset`. The files starting with `quest_` are the part for this headset.
+* `headset` is the part of the program that reads the cameras of this headset.
+* The program itself is the same one the Galaxy XR uses, in `../Shared`.
 * There is no app. SpaceSync on the PC installs the module and pairs with it over adb.
 
 ## Build

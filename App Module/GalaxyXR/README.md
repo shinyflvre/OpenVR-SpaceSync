@@ -4,7 +4,7 @@ The headset side of Light Sync. It reads the tracking cameras, finds the lights 
 
 Needs a rooted Galaxy XR with KernelSU.
 
-* `headset` is the small root program that reads the cameras and talks to the PC.
+* `headset` is the part of the root program that reads the cameras of this headset. The program itself is in `../Shared`, it finds the lights and talks to the PC.
 * `app` is the Android app with the UI. It starts and stops the root program.
 
 The Quest Pro uses the same program as a Magisk module and does not need the app, see [../Meta Quest Pro](../Meta%20Quest%20Pro).

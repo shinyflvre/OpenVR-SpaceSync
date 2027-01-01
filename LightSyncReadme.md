@@ -88,15 +88,15 @@ Delete that file when you want to test your profile from zero, but close SteamVR
 
 ## Build a module
 
-Take `App Module/GalaxyXR` as the example. Its [README](App%20Module/GalaxyXR/README.md) has the build steps. What you can reuse:
+Take `App Module/GalaxyXR` as the example. Its [README](App%20Module/GalaxyXR/README.md) has the build steps. Everything that only fits one headset stays in the folder of that headset, the rest is in `App Module/Shared`. What you can reuse:
 
 | File | What it does | For your headset |
 | --- | --- | --- |
-| `headset/spacesyncd.c` | Finds the PC, pairs, sends everything | Set `headsetType` to your ID, write your own `LoadLenses` and `FirmwareKnown` |
-| `headset/reader.h` | Reads the cameras of the Galaxy XR | Has to be new |
-| `headset/ss_lens.h` | Lens calibration of the Galaxy XR | Has to be new if your calibration looks different |
-| `headset/ss_spots.h` | Finds the bright spots in an image | Works for every 8 bit gray image |
-| `app` | The Android app | Works for other Android headsets with small changes |
+| `Shared/spacesyncd.c` | Finds the PC, pairs, sends everything | Set `headsetType` to your ID, write your own `LoadLenses` and `FirmwareKnown` |
+| `Shared/ss_spots.h` | Finds the bright spots in an image | Works for every 8 bit gray image |
+| `GalaxyXR/headset/reader.h` | Reads the cameras of the Galaxy XR | Has to be new |
+| `GalaxyXR/headset/ss_lens.h` | Lens calibration of the Galaxy XR | Has to be new if your calibration looks different |
+| `GalaxyXR/app` | The Android app | Works for other Android headsets with small changes |
 
 `include/shared/ss_link.h` is the protocol. Please don't change the structs, the PC and all headsets share them.
 

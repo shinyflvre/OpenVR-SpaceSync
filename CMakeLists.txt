@@ -100,7 +100,7 @@ else()
     find_package(ZLIB REQUIRED)
     find_package(Threads REQUIRED)
     target_sources(SpaceSync PRIVATE "src/overlay/Bluez.cpp")
-    target_include_directories(SpaceSync PRIVATE "${CMAKE_SOURCE_DIR}/include/linux")
+    target_include_directories(SpaceSync PRIVATE "${CMAKE_SOURCE_DIR}/include/posix")
     target_link_libraries(SpaceSync PRIVATE PkgConfig::DBUS ZLIB::ZLIB Threads::Threads)
     # SteamVR starts both parts in its own container, which can have an older C++ library
     target_link_options(SpaceSync PRIVATE -static-libstdc++ -static-libgcc)
@@ -132,7 +132,7 @@ target_compile_features(driver_spacesync PRIVATE cxx_std_20)
 target_include_directories(driver_spacesync PRIVATE
     "${CMAKE_SOURCE_DIR}/include/driver"
     "${CMAKE_SOURCE_DIR}/include/shared"
-    "${CMAKE_SOURCE_DIR}/App Module/GalaxyXR/headset"
+    "${CMAKE_SOURCE_DIR}/App Module/Shared"
 )
 
 target_link_libraries(driver_spacesync PRIVATE
@@ -144,7 +144,7 @@ if (WIN32)
     target_link_libraries(driver_spacesync PRIVATE MinHook)
 else()
     find_package(Threads REQUIRED)
-    target_include_directories(driver_spacesync PRIVATE "${CMAKE_SOURCE_DIR}/include/linux")
+    target_include_directories(driver_spacesync PRIVATE "${CMAKE_SOURCE_DIR}/include/posix")
     target_compile_options(driver_spacesync PRIVATE -fvisibility=hidden)
     target_link_libraries(driver_spacesync PRIVATE Threads::Threads)
     target_link_options(driver_spacesync PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined)
