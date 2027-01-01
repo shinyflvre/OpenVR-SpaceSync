@@ -35,12 +35,7 @@ namespace camera
 		float glowArea = 12.0f;
 		int clearGlowArea = 25;
 
-		// A base station lights up in 3 of 100 short frames, a lamp in all of them. When the frames come almost in step with a
-		// laser it lights up in several right behind each other. Up to this share around it a light is no lamp.
 		double steadyShare = 0.0;
-
-		// Sensitive cameras see a base station glow while its laser points a bit beside them, at least this many times weaker
-		// than the laser itself. 0 = they do not.
 		double glowBeside = 0.0;
 
 		// How exact a spot is, and how exact the lens calibration is.

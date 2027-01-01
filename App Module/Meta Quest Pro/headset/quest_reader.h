@@ -1,19 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 #ifndef SS_QUEST_READER_H
 #define SS_QUEST_READER_H
-/*
- * Quest Pro. All four tracking cameras run in a fixed cycle of three pictures, long, short, long, with the longest pause
- * before the first one. Only the short one is useful here: the laser of a base station is a small dot in it. The kernel
- * tells the exact time a picture started through its camera trace events, the pictures themselves come from quest_buffers.h.
- *
- * Meta's short picture takes 5 ms, too long to tell when a laser passed. So the controller that times the cameras gets the
- * same command Meta's service sends, with a shorter exposure and more gain. The service repeats its own values once per
- * cycle, so ours are repeated more often. Without them everything is back after one cycle.
- *
- * The cameras come in two pairs, the side ones and the front ones. The front ones see the lasers about ten times weaker, so
- * they get ten times the gain. With that much gain the side ones would see a base station 2.0 glow all the time, also when
- * its laser points somewhere else. Only the 1.0 ones need it. If the front cameras do not work, the side ones still do.
- */
 #include "quest_buffers.h"
 #include "reader.h"
 
@@ -29,13 +16,9 @@
 #define RQ_ORDER_EVERY 25000000
 /* a picture is taken around the same middle, so one that is 4.5 ms shorter ends 2.25 ms earlier */
 #define RQ_SHORTER 1500000
-/* until the pairs are told apart the front ones get this, they end 0.5 ms later then */
 #define RQ_APART_US 1500
 #define RQ_APART 500000
-/* cycles that have to look the same to know how the cameras run */
 #define RQ_CYCLES 6
-/* A picture is there 10.5 to 14 ms after its start, and the next start is at least 13.7 ms later. Outside of this it is not
- * the picture that belongs to the start */
 #define RQ_SOONEST 7000000
 #define RQ_LATEST 30000000
 #define RQ_GAIN_FAINT 240
@@ -52,7 +35,6 @@ typedef struct {
 	int64_t gap, soonest, latest;
 	int late, odd;
 } rq_ring;
-/* mask is the first camera of the pair in the commands, dim the least brightness of a spot */
 typedef struct { uint32_t mask; uint16_t gain; int dim, w, h, total, ring, off; rq_stream *clock; int64_t ready; } rq_group;
 
 static rq_stream rq_streams[RQ_STREAMS];
@@ -61,7 +43,6 @@ static rq_group rq_groups[RQ_GROUPS] = { { .mask = 4, .gain = 16, .dim = 60, .w 
 static int rq_groupCount = 1;
 static int64_t rq_alive;
 static int rq_longest;
-/* shared with the program that started the reader, set when the PC has base stations 1.0 */
 static atomic_int *rq_faint;
 
 static int rq_put(const char *name, const char *value)
@@ -158,7 +139,6 @@ static int rq_is_short(const rq_stream *s, uint32_t i)
 	return gap * 4 < pause * 3 && pause < 50000000 && gap > 8000000;
 }
 
-/* the command of the camera service that sets exposure and gain, for the short picture of both cameras of a pair */
 static int rq_order(int f, const rq_group *g, int exposure_us)
 {
 	uint8_t text[4 + 2 * 105] = { 3, 0, 1 + 2 * 105, 0xa1 };
@@ -175,7 +155,6 @@ static int rq_order(int f, const rq_group *g, int exposure_us)
 	return write(f, text, sizeof text) == sizeof text;
 }
 
-/* time from the long picture to the short one after it in the last cycles, 0 if this is no tracking camera or it changed */
 static int64_t rq_gap(const rq_stream *s)
 {
 	int64_t sum = 0, least = INT64_MAX, most = 0;
@@ -200,8 +179,6 @@ static int rq_usual(void)
 	return known >= 2 * rq_groupCount;
 }
 
-/* The streams that got the shorter exposure are ours. The side cameras got the shortest, so they end the earliest, and the
- * front ones end a bit later. The two cameras of a pair run in step, so either is the clock for both */
 static rq_stream *rq_choose(int group)
 {
 	int64_t earlier[RQ_STREAMS], most = 0;
@@ -242,8 +219,6 @@ static void rq_picture(int camera, rq_ring *r, int slot, int64_t found, int64_t 
 	const rq_stream *s = g->clock;
 	const int size = g->w * g->h;
 	uint32_t last = s->count;
-	/* Pictures and starts count up together. One late look must not shift them against each other, so the usual difference of
-	 * the two counters decides. When a picture was missed it is wrong from then on, so it has to be given up quickly */
 	while (last && s->count - last < 8 && rq_start(s, last - 1) + shift > found - RQ_SOONEST) last--;
 	if (!last || s->count - last >= 8) return;
 	uint32_t offset = last - 1 - r->pictures;
@@ -272,7 +247,6 @@ static void rq_picture(int camera, rq_ring *r, int slot, int64_t found, int64_t 
 	ssl_spot out[SSL_MAX_SPOTS];
 	int low = (int)(mean * 4), n = 0;
 	ss_cfg cfg = { low < g->dim ? g->dim : low > 235 ? 235 : low, 250, 400, 2, 32 };
-	/* with more lights than fit, the brightest are the ones to keep */
 	for (int i = 0; i < 4; i++) {
 		n = ss_find(copy, g->w, g->h, g->w, &cfg, work, spot, SS_MAX_SPOTS);
 		if (!work->overflow || cfg.t_low >= 235) break;
@@ -328,7 +302,6 @@ static void rq_look(int camera, int64_t shift, ss_work *work, uint8_t *copy)
 
 static long rq_whole(const rq_group *g) { return (g->w * g->h + 4095) & ~4095l; }
 
-/* the buffers of all pairs behind each other, 0 if the side cameras do not fit */
 static int rq_list(pid_t service, qb_buffer *list)
 {
 	int all = 0;
@@ -423,7 +396,6 @@ static void rq_main(int out)
 			}
 			int missing = 0;
 			for (int k = 0; control >= 0 && k < rq_groupCount; k++) missing += !rq_groups[k].clock && !rq_groups[k].off;
-			/* both pairs are told apart by the front exposure, so they are looked for together */
 			if (missing && now - ordering > 300000000) for (int k = 0; k < rq_groupCount; k++) {
 				rq_group *g = &rq_groups[k];
 				if (g->clock || g->off || !(g->clock = rq_choose(k))) continue;

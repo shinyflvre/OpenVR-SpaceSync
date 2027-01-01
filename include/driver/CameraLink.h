@@ -73,6 +73,7 @@ namespace camera
 		std::string address;
 		bool paired = false;
 		bool open = false;
+		bool inUse = false;
 	};
 
 	struct LinkStatus

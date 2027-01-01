@@ -35,6 +35,7 @@ extern "C"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
@@ -61,6 +62,7 @@ namespace camera
 		constexpr size_t MaxWindows = 60;
 		constexpr double DriftSigma = 60e-6;
 		constexpr double AskSeconds = 2.0;
+		constexpr double AnswerSeconds = 0.4;
 		constexpr double SilenceSeconds = 5.0;
 		constexpr double HandshakeSeconds = 5.0;
 		constexpr double PairingSeconds = 65.0;
@@ -178,6 +180,50 @@ namespace camera
 					return n.own;
 			return 0;
 		}
+
+		bool StreamsTo(uint32_t address)
+		{
+#ifdef _WIN32
+			std::vector<uint8_t> memory(32768);
+			ULONG size = static_cast<ULONG>(memory.size());
+			DWORD result = GetExtendedTcpTable(memory.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+			for (int i = 0; i < 3 && result == ERROR_INSUFFICIENT_BUFFER; i++)
+			{
+				memory.resize(size + 4096);
+				size = static_cast<ULONG>(memory.size());
+				result = GetExtendedTcpTable(memory.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+			}
+			if (result != NO_ERROR)
+				return false;
+			const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(memory.data());
+			for (DWORD i = 0; i < table->dwNumEntries; i++)
+			{
+				const MIB_TCPROW_OWNER_PID& row = table->table[i];
+				if (row.dwRemoteAddr != address || row.dwState != MIB_TCP_STATE_ESTAB || ntohs(static_cast<uint16_t>(row.dwRemotePort)) == SSL_PORT || row.dwOwningPid <= 4)
+					continue;
+				wchar_t path[MAX_PATH] = L"";
+				DWORD length = MAX_PATH;
+				if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, row.dwOwningPid))
+				{
+					QueryFullProcessImageNameW(process, 0, path, &length);
+					CloseHandle(process);
+				}
+				const wchar_t* name = wcsrchr(path, L'\\');
+				if (!name || _wcsicmp(name + 1, L"adb.exe"))
+					return true;
+			}
+#else
+			std::ifstream file("/proc/net/tcp");
+			std::string line;
+			while (std::getline(file, line))
+			{
+				unsigned remote, port, state;
+				if (sscanf(line.c_str(), " %*d: %*x:%*x %x:%x %x", &remote, &port, &state) == 3 && remote == address && state == 1 && port != SSL_PORT)
+					return true;
+			}
+#endif
+			return false;
+		}
 	}
 
 	void ClockTracker::reset()
@@ -243,6 +289,7 @@ namespace camera
 		{
 			FoundHeadset info;
 			sockaddr_in address{};
+			double since = 0.0;
 			double time = 0.0;
 			bool mismatch = false;
 		};
@@ -284,6 +331,7 @@ namespace camera
 		bool live = false;
 		bool known = false;
 		bool chosen = false;
+		bool worn = false;
 		double connectedAt = 0.0;
 		double heardAt = 0.0;
 		double nextAsk = 0.0;
@@ -458,8 +506,9 @@ namespace camera
 				Seen s;
 				s.address = from;
 				s.address.sin_port = htons(SSL_PORT);
-				s.time = now;
+				s.since = s.time = now;
 				s.mismatch = d.proto != SSL_PROTO;
+				s.info.inUse = StreamsTo(from.sin_addr.s_addr);
 				s.info.name = Printable(d.name, sizeof d.name);
 				s.info.address = AddressText(from);
 				s.info.open = d.open == 1;
@@ -471,7 +520,10 @@ namespace camera
 				}
 				auto same = std::find_if(seen.begin(), seen.end(), [&](const Seen& o) { return o.address.sin_addr.s_addr == from.sin_addr.s_addr; });
 				if (same != seen.end())
+				{
+					s.since = same->since;
 					*same = s;
+				}
 				else if (seen.size() < 16)
 					seen.push_back(s);
 			}
@@ -486,30 +538,71 @@ namespace camera
 				for (const Seen& o : seen)
 					s.found.push_back(o.info);
 			});
-			if (tcp != INVALID_SOCKET || now < nextTry)
-				return;
 			std::string manual;
 			{
 				std::lock_guard<std::mutex> lock(mutex);
 				manual = requested;
 			}
 			const Seen* target = nullptr;
-			int open = 0;
 			for (const Seen& s : seen)
 				if (!manual.empty() && s.info.address == manual)
 					target = &s;
+
+			auto rank = [&](const Seen& s) { return (s.info.paired ? 2 : 0) + (s.info.address == config.lastAddress ? 1 : 0); };
+			const Seen* used = nullptr;
+			int equal = 0;
+			bool connectedIsUsed = false;
 			for (const Seen& s : seen)
-				if (!target && s.info.paired)
-					target = &s;
-			if (!target && pairing)
+			{
+				if (!s.info.inUse)
+					continue;
+				connectedIsUsed |= s.address.sin_addr.s_addr == peer.sin_addr.s_addr;
+				if (!used || rank(s) > rank(*used))
+				{
+					used = &s;
+					equal = 1;
+				}
+				else if (rank(s) == rank(*used))
+					equal++;
+			}
+
+			if (tcp != INVALID_SOCKET)
+			{
+				const bool other = target ? target->address.sin_addr.s_addr != peer.sin_addr.s_addr : used && !connectedIsUsed && !chosen;
+				if (!other)
+					return;
+				closeTcp(target ? "another headset was chosen" : "another headset is in use");
+				nextTry = now;
+			}
+			if (now < nextTry)
+				return;
+
+			if (!target && used)
+			{
+				if (equal > 1 || (!used->info.paired && !used->info.open))
+					return;
+				target = used;
+			}
+			if (!target)
+			{
+				int open = 0;
 				for (const Seen& s : seen)
-					if (s.info.open)
-					{
-						open++;
+				{
+					if (now - s.since < AnswerSeconds)
+						return;
+					if (s.info.paired && (!target || rank(s) > rank(*target)))
 						target = &s;
-					}
-			if (open > 1)
-				target = nullptr;
+				}
+				if (!target && pairing)
+					for (const Seen& s : seen)
+						if (s.info.open)
+						{
+							open++;
+							target = &s;
+						}
+				if (open > 1)
+					target = nullptr;
+			}
 			if (!target)
 				return;
 			if (target->mismatch)
@@ -518,6 +611,7 @@ namespace camera
 				return;
 			}
 			chosen = !manual.empty() && target->info.address == manual;
+			worn = target->info.inUse;
 			connectPeer(*target, now);
 		}
 
@@ -576,7 +670,7 @@ namespace camera
 			memcpy(k.data(), session.peer, k.size());
 			known = std::find(config.paired.begin(), config.paired.end(), k) != config.paired.end();
 			ready = true;
-			if (!known && !pairing && !chosen)
+			if (!known && !pairing && !chosen && !worn)
 			{
 				closeTcp("unknown headset");
 				return;
@@ -883,7 +977,7 @@ namespace camera
 					if (tcp != INVALID_SOCKET && !opening)
 						hearTcp(now);
 				}
-				if (tcp == INVALID_SOCKET && now >= nextAsk)
+				if (now >= nextAsk)
 					ask(now);
 				pick(now);
 				upkeep(now);

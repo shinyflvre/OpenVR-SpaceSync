@@ -855,7 +855,6 @@ static int Tool(const char *order, const char *value)
 	return any ? 0 : 6;
 }
 
-/* a service from an older installation makes room for the app */
 static void TakeOver(void)
 {
 	static const char order[] = "{\"cmd\":\"quit\"}\n";

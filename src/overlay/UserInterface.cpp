@@ -103,6 +103,22 @@ namespace
 		bool good;
 	};
 
+	int HeadsetsInUse(const protocol::LightSyncStatus& st)
+	{
+		int n = 0;
+		for (uint32_t i = 0; i < st.found && i < protocol::MaxLightSyncHeadsets; i++)
+			n += st.headsets[i].inUse;
+		return n;
+	}
+
+	const protocol::LightSyncHeadset* HeadsetToPair(const protocol::LightSyncStatus& st)
+	{
+		for (uint32_t i = 0; i < st.found && i < protocol::MaxLightSyncHeadsets; i++)
+			if (st.headsets[i].inUse && !st.headsets[i].paired && !st.headsets[i].open)
+				return &st.headsets[i];
+		return nullptr;
+	}
+
 	LightText DescribeLightSync()
 	{
 		const LightSync& light = CalCtx.lightSync;
@@ -130,6 +146,10 @@ namespace
 		case LightSync::Connected:
 			break;
 		default:
+			if (HeadsetsInUse(st) > 1)
+				return { "Connecting", "Several headsets are in use", "Choose yours", P.yellow, false };
+			if (const auto* h = HeadsetToPair(st))
+				return { "Connecting", "Your headset does not know this PC yet", std::string(h->name) + ": " + loc::tr("open the SpaceSync app, tap Choose PC and pick this PC"), P.yellow, false };
 			if (light.active)
 				return { "Holding", "Connection to the headset lost", "The last alignment is kept until the headset is back", P.yellow, false };
 			if (!light.paired && st.found > 1)
@@ -1428,7 +1448,8 @@ void UserInterface::RenderLightSync(float designWidth)
 	const auto& st = light.status;
 	const LightText text = DescribeLightSync();
 	const bool pairing = light.known && st.link == LightSync::Pairing && st.code[0];
-	const bool choose = light.known && !light.paired && st.link == LightSync::Searching && st.found > 1;
+	const bool looking = light.connected() && st.state == LightSync::LookingForStations;
+	const bool choose = light.known && st.found > 1 && (st.link == LightSync::Searching || looking);
 
 	VSpace(12.0f);
 	ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1485,13 +1506,17 @@ void UserInterface::RenderLightSync(float designWidth)
 	{
 		VSpace(8.0f);
 		ImGui::SetCursorPosX(left);
+		bool first = true;
 		for (uint32_t i = 0; i < st.found && i < protocol::MaxLightSyncHeadsets; i++)
 		{
 			const auto& found = st.headsets[i];
-			char label[64];
-			std::snprintf(label, sizeof label, "%s (%s)", found.name, found.address);
-			if (i)
+			if (looking && !std::strcmp(found.address, st.address))
+				continue;
+			char label[96];
+			std::snprintf(label, sizeof label, loc::tr(looking ? "Use %s (%s) instead" : "%s (%s)"), found.name, found.address);
+			if (!first)
 				ImGui::SameLine(0.0f, px(8.0f));
+			first = false;
 			if (Button(label, small))
 			{
 				light.address = found.address;

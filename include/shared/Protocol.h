@@ -14,7 +14,7 @@
 
 namespace protocol
 {
-	const uint32_t Version = 23;
+	const uint32_t Version = 24;
 	const uint32_t MaxReferencePositions = 16;
 	const uint32_t MaxLightSyncHeadsets = 4;
 
@@ -209,6 +209,7 @@ namespace protocol
 		char address[16];
 		bool paired;
 		bool open;
+		bool inUse;
 	};
 
 	struct LightSyncStatus

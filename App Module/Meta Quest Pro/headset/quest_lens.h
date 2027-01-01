@@ -10,8 +10,7 @@
 /* The lenses are measured in visible light. In the infrared of the base stations the image of an OV7251 is this much larger */
 #define QL_INFRARED 1.00434
 
-/* R and t place the camera in the head: x right, y up, z back, the same axes OpenVR uses. The front cameras also have a
- * table that moves each pixel a bit, one entry every step pixels */
+/* R and t place the camera in the head: x right, y up, z back, the same axes OpenVR uses */
 typedef struct { int id, front, w, h; double f, c[2], k[6], p[2], R[9], t[3], infrared, step; float *fine; int columns, rows; } ql_lens;
 typedef struct { const char *at, *end; } ql_text;
 
@@ -77,7 +76,6 @@ static int ql_numbers(ql_text in, const char *name, double *out, int n)
 	return 1;
 }
 
-/* base64 text to exactly size bytes */
 static int ql_bytes(ql_text in, uint8_t *out, size_t size)
 {
 	static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -113,8 +111,6 @@ static int ql_table(ql_text in, ql_lens *l)
 	return ok;
 }
 
-/* text has to end with a zero byte. Finds the tracking cameras, the side ones (OV7251) first and then the front ones (OG01A),
- * both by rising id. Returns how many, free fine afterwards */
 static int ql_load(const char *text, size_t size, ql_lens *out, int cap)
 {
 	ql_text all = { text, text + size }, list;
@@ -149,7 +145,6 @@ static double ql_bend(const ql_lens *l, double th)
 	return th * (1 + sum);
 }
 
-/* what the table adds to a pixel */
 static void ql_fine(const ql_lens *l, double px, double py, double out[2])
 {
 	double x = fmin(fmax(px / l->step, 0), l->columns - 1.001), y = fmin(fmax(py / l->step, 0), l->rows - 1.001);

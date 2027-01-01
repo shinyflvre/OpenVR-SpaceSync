@@ -1003,6 +1003,7 @@ namespace camera
 			snprintf(h.address, sizeof h.address, "%s", f.address.c_str());
 			h.paired = f.paired;
 			h.open = f.open;
+			h.inUse = f.inUse;
 		}
 
 		std::lock_guard<std::mutex> lock(statusMutex);
