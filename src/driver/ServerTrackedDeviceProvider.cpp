@@ -622,6 +622,7 @@ void ServerTrackedDeviceProvider::CameraStep(double hmdTime, const vr::HmdQuater
 	{
 		cameraTarget = camera::PlacementOf(update.headsetFromLighthouse, update.scale);
 		snap = !cameraPlaced || update.immediate;
+		cameraGlide = update.swift ? camera::Glide::swift() : camera::Glide{};
 		cameraPlaced = true;
 		cameraLevel = update.level;
 		cameraPlacedShared.store(true);

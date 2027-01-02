@@ -104,6 +104,7 @@ namespace camera
 	{
 		uint32_t epoch = 0;
 		bool immediate = false;
+		bool swift = false;
 		Relation headsetFromLighthouse;
 		double scale = 1;
 		double sigmaHand = 0, sigmaFoot = 0;

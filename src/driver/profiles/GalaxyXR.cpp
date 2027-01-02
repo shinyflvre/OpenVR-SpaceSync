@@ -22,6 +22,7 @@ namespace camera
 		.glowArea = 12.0f,
 		.clearGlowArea = 25,
 		.spotNoise = 0.2 * degrees,
-		.lensNoise = 0.12 * degrees
+		.lensNoise = 0.25 * degrees,
+		.followSlips = true
 	});
 }

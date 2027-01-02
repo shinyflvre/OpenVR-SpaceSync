@@ -41,6 +41,8 @@ namespace camera
 		// How exact a spot is, and how exact the lens calibration is.
 		double spotNoise = 0.2 * degrees, lensNoise = 0.12 * degrees;
 
+		bool followSlips = false;
+
 		// How long a meter may be in the headset's own tracking, and how far its floor may be from level.
 		double leastScale = 0.91, mostScale = 1.06;
 		double widestTilt = 1.0 * degrees, strangeTilt = 2.0 * degrees;

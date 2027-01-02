@@ -8,6 +8,7 @@
 #include <numeric>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -59,11 +60,14 @@ namespace camera
 		constexpr double clearLead = 20.0, leastLead = -10.0, mislabelled = 6.0, unknownStation = 4.0;
 		constexpr int lockHits = 8, patientHits = 80, patientSearches = 16;
 		constexpr double stationFree = 2.0;
-		constexpr double searchPause = 0.4, refreshPause = 5.0, watchPause = 20.0, watchRetry = 1.0, holdAfter = 10.0;
+		constexpr double searchPause = 0.4, refreshPause = 5.0, followPause = 1.0, watchPause = 20.0, watchRetry = 1.0, holdAfter = 10.0;
 		constexpr double sightingShare = 0.0144, quietLimit = 6.0;
 		constexpr double fitGate = 1.5 * degree, looseMost = 3.0 * degree, exactYaw = 0.05 * degree, exactPlace = 0.002;
 		constexpr double undoYaw = 1.5 * degree, undoPlace = 0.05, undoTime = 0.5;
 		constexpr int maxBreaks = 6;
+		constexpr double slipSpan = 10.0, slipGain = 36.0, slipMove = 0.025, slipGate = 6.0 * degree, slipLens = 0.25 * degree;
+		constexpr double slipYaw = 2.0 * degree, slipPlace = 0.06;
+		constexpr int slipHits = 5, slipStations = 2, slipRounds = 6;
 		constexpr double trailWindow = 2.5, trailReach = 2.2 * degree, returnPause = 0.1, rotorsLast = 900.0;
 		constexpr double leastVoice = 3.5, sureVoice = 5.0, levelSigma = 0.09, levelMost = 10.0;
 		constexpr double returnScore = 18.0, clearScore = 40.0, takeScore = 30.0, returnMargin = 8.0, leastProof = 6.0, returnSigma = 0.25, sureSigma = 0.22, sureScore = 34.0;
@@ -1187,8 +1191,25 @@ namespace camera
 		void clearAlignment();
 		void restart();
 		void unknownJump(uint32_t newEpoch);
-		void moveHeadset(const Relation& jump);
+		void moveHeadset(const Relation& jump, double until = std::numeric_limits<double>::infinity());
 		void uncertainJump(const Relation& jump, double sigmaYaw, double sigmaPlace);
+		void addBreak(double time, double sigmaYaw, double sigmaPlace);
+
+		struct Pull
+		{
+			double time = 0, noise = 0, off[2] = {}, slope[2][4] = {};
+			int cell = 0, station = 0;
+		};
+
+		struct Slip
+		{
+			double gain = 0, yaw = 0;
+			Vector place;
+		};
+
+		std::vector<Pull> recentPulls() const;
+		Slip slipOf(const std::vector<Pull>& pulls, size_t count) const;
+		void catchSlip();
 		void tidyBreaks();
 		bool disagreeing() const { return std::any_of(places.begin(), places.end(), [](const Place& p) { return p.dropped; }); }
 		bool doubtful() const { return aligned && quiet > quietLimit; }
@@ -2174,11 +2195,13 @@ namespace camera
 		epochReady = true;
 	}
 
-	void Solver::Core::moveHeadset(const Relation& jump)
+	void Solver::Core::moveHeadset(const Relation& jump, double until)
 	{
 		Matrix r = matrixOf(jump.rotation);
 		for (HeadPose& h : heads)
 		{
+			if (h.time > until)
+				break;
 			h.rotation = quaternionOf(r * matrixOf(h.rotation));
 			h.position = r * h.position + jump.translation;
 			h.sentRotation = quaternionOf(r * matrixOf(h.sentRotation));
@@ -2186,6 +2209,8 @@ namespace camera
 		}
 		auto moveSight = [&](Sight& s)
 		{
+			if (s.time > until)
+				return;
 			s.rotation = r * s.rotation;
 			s.position = r * s.position + jump.translation;
 			s.turnRate = r * s.turnRate;
@@ -2227,9 +2252,155 @@ namespace camera
 			b.offset.place = r * b.offset.place;
 		stage = Stage::Idle;
 		work = Work::Idle;
+		if (until < now)
+			return;
 		nextRefresh = std::min(nextRefresh, now);
 		if (aligned)
 			announce = immediate = true;
+	}
+
+	void Solver::Core::addBreak(double time, double sigmaYaw, double sigmaPlace)
+	{
+		current.breaks.push_back({ time, {}, sigmaYaw, sigmaPlace });
+		if (current.breaks.size() <= static_cast<size_t>(maxBreaks))
+			return;
+		while (!sights.empty() && sights.front().time <= current.breaks.front().time)
+			sights.pop_front();
+		forgotten = true;
+		current.breaks.erase(current.breaks.begin());
+	}
+
+	std::vector<Solver::Core::Pull> Solver::Core::recentPulls() const
+	{
+		std::vector<Pull> pulls;
+		const double since = std::max(sights.back().time - slipSpan, current.breaks.empty() ? -1e300 : current.breaks.back().time);
+		const Vector head = searchHead();
+		for (auto s = sights.rbegin(); s != sights.rend() && s->time > since; ++s)
+		{
+			double angle;
+			const int k = s->twin ? -1 : nearest(current, *s, slipGate, angle);
+			if (k < 0 || !places[k].used() || !recognised(*s, k))
+				continue;
+			Vector origin, ray;
+			current.ray(*s, origin, ray);
+			const Vector station = current.inHeadset(places[k].position + current.shift[k], s->time), path = station - origin;
+			const double distance = length(path);
+			if (!(distance > 0.05))
+				continue;
+			const Vector towards = path * (1 / distance), arm = station - head;
+			Vector axes[2];
+			axes[0] = cross(ray, std::fabs(ray.y) < 0.9 ? Vector{ 0, 1, 0 } : Vector{ 1, 0, 0 });
+			axes[0] = axes[0] * (1 / length(axes[0]));
+			axes[1] = cross(ray, axes[0]);
+			Pull p;
+			p.time = s->time;
+			p.cell = s->cell;
+			p.station = k;
+			p.noise = profile.spotNoise * profile.spotNoise + s->speed * s->speed * (noiseTime * noiseTime + clockNoise() * clockNoise());
+			for (int i = 0; i < 2; i++)
+			{
+				p.off[i] = dot(axes[i], towards);
+				const Vector slope = (axes[i] - towards * p.off[i]) * (1 / distance);
+				p.slope[i][0] = dot(slope, { arm.z, 0, -arm.x });
+				p.slope[i][1] = slope.x;
+				p.slope[i][2] = slope.y;
+				p.slope[i][3] = slope.z;
+			}
+			pulls.push_back(p);
+		}
+		std::stable_sort(pulls.begin(), pulls.end(), [](const Pull& a, const Pull& b) { return a.time > b.time; });
+		return pulls;
+	}
+
+	Solver::Core::Slip Solver::Core::slipOf(const std::vector<Pull>& pulls, size_t count) const
+	{
+		std::array<int, maxCameras * 49> crowd{};
+		uint32_t seen = 0;
+		for (size_t i = 0; i < count; i++)
+		{
+			crowd[pulls[i].cell]++;
+			seen |= 1u << pulls[i].station;
+		}
+		if (std::popcount(seen) < slipStations)
+			return {};
+		const double hold[4] = { 1 / (slipYaw * slipYaw), 1 / (slipPlace * slipPlace), 1 / (slipPlace * slipPlace), 1 / (slipPlace * slipPlace) };
+		double x[4] = {}, before = 0, after = 0;
+		for (int round = 0; round < slipRounds; round++)
+		{
+			double a[4][5] = {}, cost = 0;
+			for (int i = 0; i < 4; i++)
+			{
+				a[i][i] = hold[i];
+				a[i][4] = -hold[i] * x[i];
+				cost += hold[i] * x[i] * x[i];
+			}
+			for (size_t i = 0; i < count; i++)
+			{
+				const Pull& p = pulls[i];
+				double off[2];
+				for (int k = 0; k < 2; k++)
+					off[k] = p.off[k] + p.slope[k][0] * x[0] + p.slope[k][1] * x[1] + p.slope[k][2] * x[2] + p.slope[k][3] * x[3];
+				const double single = p.noise + slipLens * slipLens, shared = p.noise + crowd[p.cell] * slipLens * slipLens;
+				const double strain = 1 + (off[0] * off[0] + off[1] * off[1]) / single / 6, weight = 1 / (strain * shared);
+				cost += 6 * std::log(strain) * single / shared;
+				for (int k = 0; k < 2; k++)
+					for (int m = 0; m < 4; m++)
+					{
+						for (int n = 0; n < 4; n++)
+							a[m][n] += weight * p.slope[k][m] * p.slope[k][n];
+						a[m][4] -= weight * p.slope[k][m] * off[k];
+					}
+			}
+			if (round == 0)
+				before = cost;
+			after = cost;
+			if (round + 1 == slipRounds)
+				break;
+			for (int m = 0; m < 4; m++)
+				for (int n = m + 1; n < 4; n++)
+				{
+					const double f = a[n][m] / a[m][m];
+					for (int i = m; i < 5; i++)
+						a[n][i] -= f * a[m][i];
+				}
+			for (int m = 3; m >= 0; m--)
+			{
+				for (int n = m + 1; n < 4; n++)
+					a[m][4] -= a[m][n] * a[n][4];
+				a[m][4] /= a[m][m];
+				x[m] += a[m][4];
+			}
+		}
+		return { before - after, x[0], { x[1], x[2], x[3] } };
+	}
+
+	void Solver::Core::catchSlip()
+	{
+		if (!profile.followSlips || !aligned || sights.empty() || heads.empty() || current.nodes.empty())
+			return;
+		const std::vector<Pull> pulls = recentPulls();
+		Slip best;
+		best.gain = slipGain;
+		double since = 0;
+		bool slipped = false;
+		for (size_t n = slipHits; n <= pulls.size(); n++)
+		{
+			if (n < pulls.size() && pulls[n].time > pulls[n - 1].time - 0.05)
+				continue;
+			const Slip s = slipOf(pulls, n);
+			if (!(s.gain > best.gain) || (length(s.place) < slipMove && std::fabs(s.yaw) < slipMove / 2))
+				continue;
+			best = s;
+			since = pulls[n - 1].time - 0.02;
+			slipped = true;
+		}
+		if (!slipped)
+			return;
+		const Matrix turn = yawMatrix(best.yaw);
+		const Vector head = searchHead();
+		moveHeadset({ quaternionOf(turn), head + best.place - turn * head }, since);
+		addBreak(since, slipYaw, slipPlace);
+		undo.time = -1e300;
 	}
 
 	void Solver::Core::uncertainJump(const Relation& jump, double sigmaYaw, double sigmaPlace)
@@ -2265,15 +2436,8 @@ namespace camera
 			last.sigmaPlace = std::hypot(last.sigmaPlace, sigmaPlace);
 		}
 		else
-			current.breaks.push_back({ time, {}, sigmaYaw, sigmaPlace });
-		if (current.breaks.size() > static_cast<size_t>(maxBreaks))
-		{
-			while (!sights.empty() && sights.front().time <= current.breaks.front().time)
-				sights.pop_front();
-			forgotten = true;
-			current.breaks.erase(current.breaks.begin());
-		}
-		loose = std::min(looseMost, loose + 2 * (sigmaYaw + 0.5 * sigmaPlace));
+			addBreak(time, sigmaYaw, sigmaPlace);
+		loose =std::min(looseMost, loose + 2 * (sigmaYaw + 0.5 * sigmaPlace));
 		sigmaHand = std::sqrt(sigmaHand * sigmaHand + sigmaPlace * sigmaPlace + 0.36 * sigmaYaw * sigmaYaw);
 		sigmaFoot = std::hypot(sigmaFoot, sigmaPlace);
 		quiet = 0;
@@ -3640,7 +3804,7 @@ namespace camera
 
 	void Solver::Core::beginRefresh()
 	{
-		nextRefresh = now + (settling() ? earlyPause : refreshPause);
+		nextRefresh = now + (settling() ? earlyPause : profile.followSlips ? followPause : refreshPause);
 		if (explained >= 60 || now > glowUntil)
 		{
 			glows.clear();
@@ -3650,6 +3814,7 @@ namespace camera
 		if ((sights.empty() && glows.empty()) || newest <= newestUsed)
 			return;
 		refreshEnd = newest;
+		catchSlip();
 		tidyBreaks();
 		batch.assign(sights.begin(), sights.end());
 		const double steady = wornSince + unsteadyTime;
@@ -3918,6 +4083,7 @@ namespace camera
 		Matrix r = yawMatrix(n.yaw) * current.tilt();
 		out.epoch = epoch;
 		out.immediate = immediate;
+		out.swift = profile.followSlips;
 		out.scale = std::exp(current.logScale);
 		out.headsetFromLighthouse.rotation = quaternionOf(r);
 		out.headsetFromLighthouse.translation = n.place - r * current.pivot * out.scale;

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <mutex>
 
@@ -374,6 +375,13 @@ namespace camera
 		double maxSpeed = 0.02;
 		double maxTurn = 0.5 * POSE_PI / 180.0;
 		double maxStretch = 0.01;
+		double nearby = std::numeric_limits<double>::infinity();
+		double nearbyTurn = std::numeric_limits<double>::infinity();
+
+		static Glide swift()
+		{
+			return { 1.0, 0.3, 6.0 * POSE_PI / 180.0, 0.05, 0.01, 0.5 * POSE_PI / 180.0 };
+		}
 
 		Placement step(const Placement& shown, const Placement& target, const vr::HmdVector3d_t& head, double dt) const
 		{
@@ -381,7 +389,8 @@ namespace camera
 			vr::HmdVector3d_t shift = vecSub(Apply(change, head), head);
 			vr::HmdVector3d_t turn = quaternionToRotationVector(change.rotation);
 			double distance = vecNorm(shift), angle = vecNorm(turn), stretch = std::log(change.scale);
-			double part = 1.0 - std::exp(-dt / seconds);
+			double hurry = 1.0 + (std::max)(distance / nearby, angle / nearbyTurn);
+			double part = 1.0 - std::exp(-dt * hurry / seconds);
 			if (distance * part > maxSpeed * dt)
 				part = maxSpeed * dt / distance;
 			if (angle * part > maxTurn * dt)

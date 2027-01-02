@@ -63,6 +63,7 @@ Everything is in meters, seconds and radians, only `shortNs` and `longNs` are in
 | `glowBeside` | Only for very sensitive cameras that see a 2.0 station glow while its laser points beside the headset. How many times brighter the laser is at least. 0 turns it off. |
 | `spotNoise` | How exact the middle of a spot is. |
 | `lensNoise` | How exact the lens calibration is. |
+| `followSlips` | Light Sync checks every second if the headset's own tracking slipped, for example when you turn or stand up in a dark room, and corrects it quickly. Only on for the Galaxy XR so far. Test it with a tracker on the headset before you turn it on, on the Dream Air it made things worse. |
 | `leastScale`, `mostScale` | Alignments with a `scale` outside of this range are thrown away. |
 | `widestTilt`, `strangeTilt` | How much the floor of the headset is usually tilted, and from where on it can't be right anymore. |
 | `widestLean` | Only for headsets whose world starts tilted by several degrees, like the Dream Air. Light Sync tries every tilt up to this angle. Costs CPU time until it is found, 0 turns it off. |
