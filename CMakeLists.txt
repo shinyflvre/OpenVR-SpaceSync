@@ -94,7 +94,7 @@ target_link_libraries(SpaceSync
 )
 
 if (WIN32)
-    target_link_libraries(SpaceSync PRIVATE winmm windowsapp bcrypt cfgmgr32 urlmon shell32 ole32)
+    target_link_libraries(SpaceSync PRIVATE winmm windowsapp bcrypt cfgmgr32 urlmon shell32 ole32 dwmapi)
     set_target_properties(SpaceSync PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_options(SpaceSync PRIVATE "/ENTRY:mainCRTStartup")
     target_compile_options(SpaceSync PRIVATE "/utf-8")

@@ -3,6 +3,7 @@
 
 #ifdef _WIN32
 #include <Windows.h>
+#include <dwmapi.h>
 #endif
 
 #include "ImGuiWindow.h"
@@ -63,6 +64,16 @@ auto ImGuiWindow::Initialize(VulkanRenderer*& renderer, VrOverlay*& overlay, con
     }
     SDL_SetWindowSize(window_, width_, height_);
     SDL_SetWindowHitTest(window_, &ImGuiWindow::HitTest, this);
+
+#ifdef _WIN32
+    if (const auto handle = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)))
+    {
+        const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;
+        const COLORREF border = RGB(ui::P.line >> 16 & 0xff, ui::P.line >> 8 & 0xff, ui::P.line & 0xff);
+        DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+        DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    }
+#endif
 
     VkSurfaceKHR surface = {};
     if (SDL_Vulkan_CreateSurface(window_, renderer->Instance(), renderer->Allocator(), &surface) == 0) {
