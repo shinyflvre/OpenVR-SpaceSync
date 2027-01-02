@@ -8,59 +8,99 @@
 > AGPL-3.0). Modifications to the original work were made beginning on 2026-08-23 by Shinyflvres.
 > What changed is listed in [NOTICE.md](NOTICE.md). The license stays AGPL-3.0, see [LICENSE](LICENSE).
 
-SpaceSync keeps your lighthouse gear (Vive/Tundra trackers, Index controllers, base stations) lined up with a SLAM headset (Galaxy XR, Quest, Pico, anything streamed through Virtual Desktop, Steam Link, ALVR and friends). It needs one tracker mounted on the headset. That tracker tells the driver how the two tracking systems relate every frame, so nothing drifts apart over time.
+SpaceSync keeps your lighthouse gear (Vive/Tundra trackers, Index controllers, base stations) lined up with a SLAM headset (Galaxy XR, Quest, Pico, Pimax, anything streamed through Virtual Desktop, Steam Link, ALVR and friends). Either a tracker on your headset or the headset's own cameras tell the driver how the two tracking systems relate, so nothing drifts apart over time.
 
 It is a fork of Nyabsi's [OpenVR SpaceOverride](https://github.com/Nyabsi/OpenVR-SpaceOverride), which itself grew out of pushrax's [OpenVR SpaceCalibrator](https://github.com/pushrax/OpenVR-SpaceCalibrator). Big thanks to both.
 
-> Beta. It works well on my setup (Galaxy XR + Virtual Desktop, Vive Tracker 3.0 on the head, three body trackers, two Index controllers, four base stations). Other setups should work too, but I have not tested them all.
+> Beta. My own setup is a Galaxy XR with Virtual Desktop, a Vive Tracker 3.0 on the head, three body trackers, two Index controllers and four base stations. It was also tested with a Quest Pro, Quest 3 and Pico 4. If you run something else, tell me how it went.
 
-## Two ways to run it
+## Contents
 
-**Tracker drives the headset** (this is what SpaceOverride does). After calibration the driver throws away the headset's own pose and builds it from the head tracker plus the calibrated offset. Headset and trackers then live in the same lighthouse space. Great when your streamer displays the frame exactly the way SteamVR rendered it.
+* Language
+  * [English](README.md)
+  * [Korean (한국어)](README.ko.md)
+  * [Japanese (日本語)](README.ja.md)
+  * [Chinese (简体中文)](README.zh-CN.md)
+* [Modes](#modes)
+* [How it compares](#how-it-compares) to Calcium, Space Calibrator 2.0 and LHSync
+* [Requirements](#requirements)
+  * [Light Sync headsets](#light-sync-headsets)
+* [Install](#install)
+  * [Light Sync on a Galaxy XR or Quest Pro](#install-on-a-galaxy-xr-or-quest-pro)
+  * [Light Sync on a Pimax Dream Air](#install-on-a-pimax-dream-air-slam)
+* [Calibration](#calibration)
+* [Troubleshooting](#troubleshooting)
+* [How Light Sync works](#how-light-sync-works)
+* [Building](#building)
+* [Credits and license](#credits-and-license)
 
-**Follow SLAM HMD**. The headset keeps its own SLAM pose. The head tracker is only used to measure the offset between SLAM space and lighthouse space, and that offset is applied to every lighthouse device instead. Use this when your streamer reprojects with the headset's own tracking. A common symptom is that after a brief tracking hiccup the whole world stays rotated by a few degrees, you get black borders at the edge of the view, and your hands are no longer in front of you until you recalibrate. Follow mode prevents this. A relocalisation simply shows up as your trackers jumping once and settling again.
+## Modes
 
-Both modes share the same calibration. Switching is one checkbox and does not require recalibration.
+**HMD Driven** is the one I recommend. The headset keeps its own SLAM pose. The head tracker is only used to measure the offset between SLAM space and lighthouse space, and that offset is applied to every lighthouse device. You calibrate once and it does not drift. A recenter simply shows up as your trackers jumping once and settling again.
 
-## Light Sync (beta, Galaxy XR, Quest Pro and Pimax Dream Air)
+**Light Sync Driven** (beta) does the same without a tracker on your head and without calibration. The tracking cameras of the headset see the light of your base stations, and SpaceSync works out the offset from that. Runs on the Galaxy XR, Quest Pro and Pimax Dream Air, see the [list of headsets](#light-sync-headsets). [More about it below](#how-light-sync-works).
 
-**Light Sync Driven** works like Follow SLAM HMD, but without a tracker on your head. The headset's own tracking cameras see the light of your base stations, and SpaceSync works out the alignment from that. There is nothing to calibrate: put the headset on, look around the room and wait until the circle says Aligned.
+**Lighthouse Driven** is what SpaceOverride does. The driver throws away the headset's own pose and builds it from the head tracker plus the calibrated offset. Great when your streamer displays the frame exactly the way SteamVR rendered it. If it reprojects with the headset's own tracking instead, a short tracking hiccup can leave the whole world rotated by a few degrees, with black borders at the edge of the view. Galaxy XR, Vive Pro and Pico 4 are better off with HMD Driven.
 
-### What you need
+**HMD Driven + No Tracker** is the fallback if you have neither. You hold a controller or tracker against your head, calibrate once and put it back. Nothing measures the offset after that, so it drifts. Stay Aligned in the settings follows recenters and uses a hip tracker to slow the drift down, but it does not replace a head tracker. Fine for an hour of Beat Saber, not for a night in VRChat.
 
-| Headset | Needs |
-| --- | --- |
-| Galaxy XR | Root with KernelSU and the SpaceSync app |
-| Quest Pro | Root with Magisk and the SpaceSync app |
-| Pimax Dream Air (SLAM) | Windows and Pimax Play. No root and no app |
+HMD Driven and Lighthouse Driven share the same calibration, so you can switch between them without doing it again.
 
-* SpaceSync does not root your headset. That has to be done already.
+## How it compares
 
-* Base stations 2.0 or 1.0, SpaceSync finds out which ones you have. At least two of them should be in view of the headset now and then. 1.0 is new and only tested in a simulation and with a recording of three stations. If you have just two 1.0 stations, hold or wear a tracked device while it looks for them: they look the same to a camera, so it is the only way to tell which is which.
+**Calcium** corrects slowly on purpose, so after a big recenter it can take more than a minute until everything fits again. SpaceSync usually needs about 0.1 seconds. It also compensates the latency of your trackers and controllers.
 
-* Galaxy XR and Quest Pro: PC and headset in the same network.
+**Space Calibrator 2.0** drifts over time and is a lot less precise. In my simulations, with the same movement and a tracker on the head, it was 6 to 9 cm off at the hand. SpaceSync stayed at about 1 cm.
 
-* LHSync has to be off on the PC.
+**LHSync** uses the headset cameras, like Light Sync does. I tested both together with two other people, and Light Sync was about four times more precise. It also runs on the Galaxy XR and the Pimax Dream Air.
 
-Want to add another headset? See [LightSyncReadme.md](LightSyncReadme.md).
+## Requirements
+
+* A lighthouse setup
+
+* A headset with its own positional tracking (SLAM). PICO Connect, Virtual Desktop, ALVR, Steam Link, VIVE Hub and DisplayPort headsets (Pimax, PSVR2, Reverb G2) should all work
+
+* One rigid tracker on the headset. Vive Tracker 3.0 works great. Tundra is jittery in Lighthouse Driven, but fine in HMD Driven
+
+### Light Sync headsets
+
+Light Sync does not need the head tracker, but one of these headsets:
+
+* **Samsung Galaxy XR:** root with KernelSU and the SpaceSync app
+
+* **Meta Quest Pro:** root with Magisk and the SpaceSync app
+
+* **Pimax Dream Air (SLAM):** Windows and Pimax Play, no root and no app. Only tested with recordings so far
+
+* **Pimax Dream Air SE (SLAM):** same as the Dream Air, but nobody has tried it yet
+
+Every other SLAM headset works with HMD Driven and a head tracker.
+
+SpaceSync does not root your headset. That has to be done already. Galaxy XR and Quest Pro also have to be in the same network as your PC.
+
+You need at least two base stations, 2.0 or 1.0, that the headset sees now and then. 1.0 is new and only tested in a simulation and with a recording of three stations. If you have just two 1.0 stations, hold or wear a tracked device while it looks for them: they look the same to a camera, so it is the only way to tell which is which.
+
+## Install
+
+Close SteamVR, run `SpaceSync_Installer.exe` from the [releases](https://github.com/shinyflvre/OpenVR-SpaceSync/releases) and start SteamVR again. Turn off Space Calibrator, Calcium and LHSync, they would fight over the same devices.
+
+With a head tracker you are ready to [calibrate](#calibration). For Light Sync, keep reading.
 
 ### Install on a Galaxy XR or Quest Pro
 
 The app for the headset comes with SpaceSync. You only need a USB cable once.
 
-1. Install SpaceSync on the PC with `SpaceSync_Installer.exe`. Then start SteamVR and open SpaceSync.
-
-2. Turn on developer mode and USB debugging on the headset.
+1. Turn on developer mode and USB debugging on the headset.
    * Galaxy XR: tap the build number in the settings seven times. After that there are developer options with a switch for USB debugging.
    * Quest Pro: turn on developer mode in the Meta Horizon app on your phone.
 
-3. Connect the headset to the PC with the cable. Put it on and allow USB debugging when it asks.
+2. Connect the headset to the PC with the cable. Put it on and allow USB debugging when it asks.
 
-4. Open **Settings** in SpaceSync on the PC and pick **Light Sync Driven**. Your headset shows up right below. Click **Install**. If you see **Find headset** instead, click that first. Then SpaceSync gets adb from Google, it needs that to talk to the headset.
+3. Open **Settings** in SpaceSync on the PC and pick **Light Sync Driven**. Your headset shows up right below. Click **Install**. If you see **Find headset** instead, click that first. Then SpaceSync gets adb from Google, it needs that to talk to the headset.
 
-5. Put the headset on. Press **Start** in the SpaceSync app and allow root access when KernelSU or Magisk asks for it. Magisk only waits ten seconds. If you missed it, switch SpaceSync on under Superuser in the Magisk app and press Start again.
+4. Put the headset on. Press **Start** in the SpaceSync app and allow root access when KernelSU or Magisk asks for it. Magisk only waits ten seconds. If you missed it, switch SpaceSync on under Superuser in the Magisk app and press Start again.
 
-6. Both sides show the same six digit code. Confirm it on the headset.
+5. Both sides show the same six digit code. Confirm it on the headset.
 
 That's it, you can unplug the cable. From then on SpaceSync connects by itself over the network.
 
@@ -70,73 +110,23 @@ That's it, you can unplug the cable. From then on SpaceSync connects by itself o
 
 **Updates:** when you update SpaceSync on the PC and the app on the headset is a different one, you see **Update** in the same place. Connect the headset and click it. You don't have to pair again.
 
-The Quest Pro is new and not tested much yet. How SpaceSync reads its cameras is explained [here](App%20Module/Meta%20Quest%20Pro).
+The Quest Pro is new and not tested much yet.
 
 ### Install on a Pimax Dream Air (SLAM)
 
-1. Install SpaceSync on the PC with `SpaceSync_Installer.exe`.
+1. Open the Windows settings, go to **Privacy & security > Camera** and allow desktop apps to use the camera. The tracking cameras of the headset are connected to the PC like a webcam.
 
-2. Open the Windows settings, go to **Privacy & security > Camera** and allow desktop apps to use the camera. The tracking cameras of the headset are connected to the PC like a webcam.
+2. Start Pimax Play and SteamVR, then open SpaceSync.
 
-3. Start Pimax Play and SteamVR, then open SpaceSync.
-
-4. Open **Settings** in SpaceSync and pick **Light Sync Driven**. There is nothing to install on the headset and nothing to pair.
+3. Open **Settings** and pick **Light Sync Driven**. There is nothing to install on the headset and nothing to pair.
 
 If you use Index controllers, leave the Pimax controllers off. Otherwise the Index controllers don't show up in SteamVR.
 
-The Pimax is new too and so far only tested with recordings of a Dream Air. The Dream Air SE should work the same way, but nobody has tried it yet.
-
-### Good to know
-
-While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off** brings back the mode you used before.
-
-Camera images are never stored or sent. Only the positions and times of light spots leave the headset, encrypted, and only to a PC you paired.
-
-## How it compares
-
-### Space Calibrator
-
-Space Calibrator does a one time calibration between two tracking systems and pushes a fixed transform onto the devices that are not the headset. The two spaces slowly slide apart, so you need to recalibrate now and then. The continuous calibration forks (bd_, ArcticFox8515, hyblocker) fixed that by mounting a tracker on the headset and running the solver continuously with a rolling sample buffer in the background.
-
-SpaceSync's follow mode uses the same general idea, but handles it differently:
-
-* The offset is measured in closed form every frame from the calibrated rigid mount. There is no rolling Kabsch solve and no need to move around so the solver gets enough variety.
-
-* The offset measurement is weighted by head speed and paused during fast head movement. Your trackers and controllers are still tracked live the whole time. Only the measurement of the offset waits until your head is calm again. This keeps feet and hands from swaying when you turn your head quickly.
-
-* The remaining time offset between the headset pose and tracker pose is estimated online and compensated. Streamers often predict their poses ahead of time, so this prevents head movement from leaking into the alignment.
-
-* Lighthouse tracking state is respected. An IMU only dead reckoned tracker pose never drives anything and never updates the offset.
-
-* A relocalisation is corrected within about a second once your head movement is calm.
-
-I have not benchmarked it against hyblocker's fork, so I am not making any big claims. It is a smaller and more direct implementation that came out of chasing a very specific bug.
-
-### SpaceOverride
-
-SpaceSync keeps SpaceOverride's tracker drives headset mode untouched and adds the follow mode on top. Beyond that, this is what changed internally:
-
-* The driver only trusts `TrackingResult_Running_OK` poses from the head tracker. Before, a tracker that lost its base stations kept driving the headset with a frozen position and gyro only rotation. That broken data was also learned into the drift estimate.
-
-* The drift estimate (SLAM vs tracker) is only fed by clean frames and its rotation and translation pair is always consistent.
-
-* Config handoff between overlay and driver had a race condition because the enable flag could be written before the tracker ID. This is fixed, together with additional bounds checks.
-
-* The overlay sends one transform per device instead of disabling and enabling it again, which could previously let a single frame through without a transform.
-
-* The driver logs tracker state changes, drift jumps, and the learned latency offset to `spacesync_driver.log`, so there is an answer to "why did my view just move?"
-
-## Requirements
-
-* A lighthouse setup
-
-* One rigid tracker on the headset (Vive Tracker 3.0 works great, Tundra is jittery on the head) when using override. It should work smoothly in Follow HMD mode though.
-
-* A headset with its own positional tracking (SLAM)
-
-Compatibility inherited from SpaceOverride includes PICO Connect, Virtual Desktop, ALVR, Steam Link, DisplayPort SLAM headsets (Pimax, PSVR2, Reverb G2), and VIVE Hub. SpaceSync itself is tested with Virtual Desktop and a Galaxy XR. If you run something else, tell me how it went.
-
 ## Calibration
+
+Light Sync does not need this. Put the headset on, look around the room and wait until the circle says Aligned.
+
+For all other modes:
 
 1. Mount the tracker on the headset. It has to stay in place. If it shifts, you need to recalibrate.
 
@@ -144,7 +134,7 @@ Compatibility inherited from SpaceOverride includes PICO Connect, Virtual Deskto
 
 3. If you have more than one tracker, it first asks you to move your head so it can identify the tracker mounted on the headset. To skip that, pick the tracker in the dropdown below the circle before you start. Shake a tracker and its entry lights up. In HMD Driven + No Tracker mode the dropdown also lists your controllers.
 
-4. Follow the wizard: look left, straight, right, straight, up, straight, down, straight. Use smooth movements and take your time. You do not necessarily need to follow the wizard exactly and can speed up the sequence if you want to. The wizard mainly helps new users through calibration.
+4. Follow the wizard: look left, straight, right, straight, up, straight, down, straight. Use smooth movements and take your time. You can go faster than the wizard if you know what you are doing.
 
 5. Done. The profile saves itself and the driver keeps running in the background. SteamVR remembers it across restarts.
 
@@ -152,17 +142,59 @@ If the result feels off, choose a slower calibration speed in Settings and run i
 
 ## Troubleshooting
 
-**View rotated / black borders / hands not in front of me after a tracking hiccup.** Turn on Follow SLAM HMD. If you want to see what happened, look at `spacesync_driver.log` in the SteamVR folder, usually `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`. Lines starting with `Head tracker:` show tracker state changes, `Drift (SLAM->tracker) changed` shows the relation between the two spaces jumping, and `latency offset` is the learned time offset.
+If you want to know why your view just moved, look at `spacesync_driver.log` in the SteamVR folder, usually `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`. Please add that file when you open an [issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues).
 
-**Trackers sway when I turn my head fast (follow mode).** Hold still for a second and it should settle. The alignment is averaged over a few seconds of calm head movement, so a moment of standing still is all it needs.
+### General
 
-**Controllers jump, then settle back.** This is expected when the headset relocalises. That is the alignment catching up. The driver runs a change detector on the alignment and applies a real jump in one go instead of sliding it in (`Drift jump compensated` in the log).
+**SpaceSync driver not loaded.** SteamVR has to be running and the SpaceSync add-on has to be enabled under SteamVR Settings > Startup / Shutdown > Manage Add-ons.
 
-**The app says the head tracker seems to have moved.** The driver keeps refining the mount offset while you play and corrects small shifts on its own (the refined values are saved back into your profile). If that correction grows past a few degrees or centimetres, you get the yellow line under the circle. A fresh calibration is the clean fix.
+**Driver and app have different versions.** Restart SteamVR. If it stays, run the installer again.
 
-**SpaceSync says the driver is unavailable.** SteamVR has to be running and the SpaceSync add on has to be enabled under SteamVR Settings > Startup / Shutdown > Manage Add ons. Overlay and driver must come from the same build. The installer takes care of that.
+**View rotated / black borders / hands not in front of me after a tracking hiccup.** Switch to HMD Driven.
 
-**My calibration feels odd.** Recalibrate with a slower speed, move smoothly, and make sure the tracker cannot wobble on the headset.
+**Trackers sway when I turn my head fast.** Hold still for a second and it should settle. The alignment is averaged over a few seconds of calm head movement.
+
+**Controllers jump, then settle back.** Expected when the headset recenters or relocalises. That is the alignment catching up (`Drift jump compensated` in the log).
+
+**Everything jumps, but the headset did not recenter.** SteamVR probably moved a base station. Turn on Lock Base Stations. With OpenHouse you don't need it, OpenHouse handles that itself.
+
+**Trackers jitter or lag behind.** Both are in the Smoothing tab. Around 25 % smoothing is a good start against jitter, more of it also adds latency. Latency Compensation is at 40 % by default.
+
+**The app says the head tracker seems to have moved.** The driver corrects small shifts of the mount on its own. If that grows past a few degrees or centimetres, you get this warning. A fresh calibration is the clean fix.
+
+**My base stations don't show up in the Basestations tab.** Power control needs Bluetooth LE and only works with 2.0. Tools like Oyasumi can block it.
+
+### Light Sync
+
+**The headset says "No PC found".** Start SteamVR. The driver does the searching, the SpaceSync window alone is not enough. If SteamVR is running, check that both are in the same network.
+
+**"Waiting for the headset" although it is connected.** SteamVR gets no pose from your headset. Put it on and start streaming. If you own two headsets, make sure your streamer is connected to the one that runs the SpaceSync app.
+
+**It keeps looking for my base stations.** Look around the room slowly, and keep a controller or tracker on. Without one SteamVR doesn't know where your base stations are. Bright lamps right next to a base station can also hide it.
+
+**"Your base stations do not fit together".** Redo the SteamVR Room Setup.
+
+**"SpaceSync on the headset has a different version".** Connect the headset and click Update.
+
+**"Another alignment program is loaded".** LHSync is still on. Turn it off in the SteamVR add-ons and restart SteamVR.
+
+**The cameras are not available.** On the Pimax, start Pimax Play and check the camera permission in Windows. On the others the SpaceSync app on the headset shows the reason, usually it is missing root access.
+
+## How Light Sync works
+
+Base stations sweep the room with infrared lasers. Your eyes don't see that, but the tracking cameras of a SLAM headset do. In a picture with a very short exposure, a base station shows up as a small bright dot whenever its laser hits the camera.
+
+The SpaceSync app on the headset finds those dots and sends their position and time to the PC. On the Pimax the driver reads the cameras itself. Every 2.0 station spins at its own speed, so the timing of the dots tells which station it was. 1.0 stations all spin at the same speed, there SpaceSync has to work it out from the layout of the room. Lamps and reflections don't follow that timing and get thrown out.
+
+SteamVR already knows where your base stations are. Together with the directions from the cameras and the SLAM pose of the headset, the driver can calculate how the two spaces relate. From there on it is the same as HMD Driven: the offset goes onto every lighthouse device. It keeps measuring while you play, and when no station is in view it holds the last alignment.
+
+Camera images are never stored or sent. Only the dots leave the headset, encrypted, and only to a PC you paired.
+
+Root is needed because Android does not give normal apps access to the tracking cameras.
+
+While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off** brings back the mode you used before.
+
+How the cameras are read is explained for the [Galaxy XR](App%20Module/GalaxyXR) and the [Quest Pro](App%20Module/Meta%20Quest%20Pro). Want to add another headset? See [LightSyncReadme.md](LightSyncReadme.md).
 
 ## Building
 
@@ -182,6 +214,8 @@ The installer lands in `dev-resources\SpaceSync_Installer.exe`. Git submodules a
 
 `build.bat` also builds the app for the headset and puts it into the installer. What that needs is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Without those tools you still get an installer, but it cannot install the app on a headset.
 
+On Linux run `./build.sh`, or `./build.sh install` to install it right away. You need CMake, Ninja, GCC 13 or newer, the Vulkan headers and loader, zlib and D-Bus. It only works with SteamVR, and there is no Light Sync for the Pimax.
+
 ## Credits and license
 
 * Nyabsi for OpenVR SpaceOverride, the base this fork stands on.
@@ -190,7 +224,9 @@ The installer lands in `dev-resources\SpaceSync_Installer.exe`. Git submodules a
 
 * bd_, ArcticFox8515 and hyblocker for showing that continuous calibration with a head tracker is the way to go.
 
-* CreoleVR for QuestLHSync, which showed that headset cameras can see base stations. The sweep plane formulas in Light Sync come from there (MIT).
+* CreoleVR for QuestLHSync and [LHSync](https://github.com/LHSync/LHSync), which showed that headset cameras can see base stations. The sweep plane formulas in Light Sync come from there (MIT).
+
+* YusufOzmen01 for the first Quest Pro version, base station 1.0 support and the Linux version.
 
 * Loup Vaillant for Monocypher, which encrypts the link between headset and PC.
 
