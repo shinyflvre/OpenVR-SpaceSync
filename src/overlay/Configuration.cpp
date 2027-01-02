@@ -191,11 +191,15 @@ static void ParseProfile(CalibrationContext &ctx, std::istream &stream)
 		ctx.language = 0;
 	loc::SetLanguage((loc::Lang)ctx.language);
 
-	if (obj["uiScale"].is<double>())
-		ctx.uiScale = (float)obj["uiScale"].get<double>();
-	else
-		ctx.uiScale = 1.25f;
-	if (ctx.uiScale < 0.8f) ctx.uiScale = 0.8f;
+	ctx.uiScale = 1.0f;
+	if (obj["interfaceScale"].is<double>())
+		ctx.uiScale = (float)obj["interfaceScale"].get<double>();
+	else if (obj["uiScale"].is<double>())
+	{
+		const double earlier = obj["uiScale"].get<double>();
+		ctx.uiScale = earlier >= 1.99 ? 1.5f : earlier >= 1.49 ? 1.25f : 1.0f;
+	}
+	if (ctx.uiScale < 1.0f) ctx.uiScale = 1.0f;
 	if (ctx.uiScale > 2.0f) ctx.uiScale = 2.0f;
 
 	if (obj["predictionTime"].is<double>())
@@ -347,7 +351,7 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	double language = (double)ctx.language;
 	profile["language"].set<double>(language);
 	double uiScale = ctx.uiScale;
-	profile["uiScale"].set<double>(uiScale);
+	profile["interfaceScale"].set<double>(uiScale);
 
 	double time = ctx.predictionTime;
 	profile["predictionTime"].set<double>(time);

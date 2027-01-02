@@ -17,6 +17,7 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <math.h>
+#include <algorithm>
 
 #include "Theme.h"
 #include "UserInterface.h"
@@ -54,6 +55,12 @@ auto ImGuiWindow::Initialize(VulkanRenderer*& renderer, VrOverlay*& overlay, con
     ui_scale_ = scale;
     width_ = (int)(width * scale + 0.5f);
     height_ = (int)(height * scale + 0.5f);
+    SDL_Rect usable = {};
+    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window_), &usable) && usable.w > 0 && usable.h > 0)
+    {
+        width_ = (std::min)(width_, usable.w);
+        height_ = (std::min)(height_, usable.h);
+    }
     SDL_SetWindowSize(window_, width_, height_);
     SDL_SetWindowHitTest(window_, &ImGuiWindow::HitTest, this);
 
@@ -201,7 +208,7 @@ auto ImGuiWindow::Draw(bool dashboardVisible, float overlayTopCrop) -> void
     ImGui::NewFrame();
 
     m_userInterface_.SetOverlayInput(dashboardVisible);
-    UserInterface::WindowAction action = m_userInterface_.Render(false);
+    UserInterface::WindowAction action = m_userInterface_.Render();
 
     ImGui::Render();
 
@@ -246,10 +253,8 @@ SDL_HitTestResult ImGuiWindow::HitTest(SDL_Window* window, const SDL_Point* area
     if (bottom)          return SDL_HITTEST_RESIZE_BOTTOM;
 
     // Title bar drags the window, except over the buttons.
-    const float titleH = UserInterface::TitleBarHeight * s;
-    const float buttonsW = UserInterface::TitleBarButtonWidth * UserInterface::TitleBarButtonCount * s + 4.0f * s;
     const bool overLangSwitch = area->x >= UserInterface::sLangZoneMinX && area->x <= UserInterface::sLangZoneMaxX;
-    if (area->y >= 0 && area->y < titleH && area->x < self->width_ - buttonsW && !overLangSwitch)
+    if (area->y >= 0 && area->y < UserInterface::sHeaderHeight && area->x < UserInterface::sButtonZoneMinX && !overLangSwitch)
         return SDL_HITTEST_DRAGGABLE;
     return SDL_HITTEST_NORMAL;
 }

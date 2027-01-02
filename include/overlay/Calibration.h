@@ -73,7 +73,7 @@ struct CalibrationContext
 	double timeLastOpenHouseCheck = -1e9;
 	bool lockCommitPending = false;
 	float predictionTime = 1.0f;
-	float uiScale = 1.25f;            // UI content scale
+	float uiScale = 1.0f;             // UI content scale
 
 	bool headFilterEnabled = false;
 	protocol::OneEuroParams headFilterParams = { 5.0, 0.8, 1.0 };

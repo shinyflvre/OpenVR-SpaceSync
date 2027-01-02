@@ -1,50 +1,457 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Added by Shinyflvres, 2026-08-23. Part of SpaceSync, a modified version of OpenVR-SpaceOverride by Nyabsi (AGPL-3.0). See NOTICE.md
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "Theme.h"
 #include "EmbeddedFiles.h"
 #include "Localization.h"
 
 #include <imgui_internal.h>
 
-#include <cmath>
-#include <cstdio>
-#include <cfloat>
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 namespace ui
 {
 	Palette P;
 	Fonts F;
 
-	static float g_displayScale = 1.0f;
-	static float g_contentScale = 1.0f;
-	static bool g_srgb = false;
-
-	void SetDisplayScale(float scale) { g_displayScale = (scale > 0.0f) ? scale : 1.0f; }
-	void SetContentScale(float scale) { g_contentScale = (scale > 0.0f) ? scale : 1.0f; }
-	float DisplayScale() { return g_displayScale; }
-	float ContentScale() { return g_contentScale; }
-	float S() { return g_displayScale * g_contentScale; }
-	float px(float designPx) { return designPx * S(); }
-
-	static float ToLinear(float c)
+	namespace
 	{
-		return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+		constexpr float Pi = 3.14159265f;
+		constexpr float TextHeight = 1.366f, TextAscent = 1.066f;
+		constexpr float MonoHeight = 1.32f, MonoAscent = 1.02f;
+		constexpr float Descent = 0.3f;
+
+		float displayScale = 1.0f;
+		float contentScale = 1.0f;
+		bool srgb = false;
+		Fonts usualFonts, chineseFonts;
+		ImVec2 view(1280.0f, 800.0f);
+		float opacity = 1.0f;
+		std::vector<float> opacities;
+
+		float Clamp(float v, float least, float most) { return std::min(most, std::max(least, v)); }
+
+		float ToLinear(float c)
+		{
+			return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+		}
+
+		struct Bytes
+		{
+			const unsigned char* data = nullptr;
+			size_t size = 0;
+		};
+
+		Bytes MapFile(const char* path)
+		{
+			Bytes bytes;
+#ifdef _WIN32
+			HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+			if (file == INVALID_HANDLE_VALUE)
+				return bytes;
+			LARGE_INTEGER size = {};
+			HANDLE mapping = GetFileSizeEx(file, &size) && size.QuadPart > 0 ? CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+			CloseHandle(file);
+			if (!mapping)
+				return bytes;
+			bytes.data = static_cast<const unsigned char*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+			CloseHandle(mapping);
+			bytes.size = bytes.data ? static_cast<size_t>(size.QuadPart) : 0;
+#else
+			const int file = open(path, O_RDONLY);
+			if (file < 0)
+				return bytes;
+			struct stat info = {};
+			if (fstat(file, &info) == 0 && info.st_size > 0)
+			{
+				void* data = mmap(nullptr, static_cast<size_t>(info.st_size), PROT_READ, MAP_PRIVATE, file, 0);
+				if (data != MAP_FAILED)
+				{
+					bytes.data = static_cast<const unsigned char*>(data);
+					bytes.size = static_cast<size_t>(info.st_size);
+				}
+			}
+			close(file);
+#endif
+			return bytes;
+		}
+
+		float HeightPerEm(const Bytes& file)
+		{
+			auto u16 = [&](size_t at) { return at + 2 <= file.size ? file.data[at] << 8 | file.data[at + 1] : 0; };
+			auto u32 = [&](size_t at) { return static_cast<size_t>(u16(at)) << 16 | static_cast<size_t>(u16(at + 2)); };
+			if (file.size < 16)
+				return 0.0f;
+			const size_t font = std::memcmp(file.data, "ttcf", 4) == 0 ? u32(12) : 0;
+			size_t head = 0, hhea = 0;
+			for (int i = 0; i < u16(font + 4); i++)
+			{
+				const size_t entry = font + 12 + 16 * static_cast<size_t>(i);
+				if (entry + 16 > file.size)
+					break;
+				if (std::memcmp(file.data + entry, "head", 4) == 0)
+					head = u32(entry + 8);
+				if (std::memcmp(file.data + entry, "hhea", 4) == 0)
+					hhea = u32(entry + 8);
+			}
+			const int units = head ? u16(head + 18) : 0;
+			if (!hhea || units <= 0)
+				return 0.0f;
+			return static_cast<float>(static_cast<short>(u16(hhea + 4)) - static_cast<short>(u16(hhea + 6))) / static_cast<float>(units);
+		}
+
+		struct Extra
+		{
+			Bytes file;
+			float height = 0.0f;
+		};
+
+		Extra FirstFont(std::initializer_list<const char*> paths)
+		{
+			for (const char* path : paths)
+			{
+				Extra extra;
+				extra.file = MapFile(path);
+				extra.height = HeightPerEm(extra.file);
+				if (extra.height > 0.0f)
+					return extra;
+			}
+			return {};
+		}
+
+		struct Face
+		{
+			ImFontBaked* baked;
+			float scale;
+		};
+
+		Face FaceOf(const Type& type)
+		{
+			const float size = ImGuiSize(type);
+			const float whole = std::max(1.0f, std::floor(size + 0.5f));
+			const float density = size / whole;
+			return { type.font->GetFontBaked(whole, density), density };
+		}
+
+		const char* Next(const char* p, const char* end, unsigned int& c)
+		{
+			c = static_cast<unsigned char>(*p);
+			return c < 0x80 ? p + 1 : p + std::max(1, ImTextCharFromUtf8(&c, p, end));
+		}
+
+		float Measure(const Type& type, const Face& face, const char* p, const char* end)
+		{
+			float width = 0.0f;
+			while (p < end)
+			{
+				unsigned int c = 0;
+				p = Next(p, end, c);
+				width += face.baked->GetCharAdvance(static_cast<ImWchar>(c)) * face.scale + type.spacing;
+			}
+			return width;
+		}
+
+		void PutLine(ImDrawList* dl, const Type& type, const Face& face, float x, float top, ImU32 col, const char* p, const char* end)
+		{
+			const bool mono = type.font == F.mono;
+			const float ascent = std::floor((mono ? MonoAscent : TextAscent) * type.em + 0.5f);
+			const float descent = std::floor(Descent * type.em + 0.5f);
+			const float baseline = std::floor(top + (type.line - ascent - descent) * 0.5f + ascent + 0.5f);
+			if (baseline + descent < dl->GetClipRectMin().y || baseline - ascent > dl->GetClipRectMax().y)
+				return;
+			const float y = baseline - std::floor(face.baked->Ascent + 0.5f) * face.scale;
+			while (p < end)
+			{
+				unsigned int c = 0;
+				p = Next(p, end, c);
+				const ImFontGlyph* glyph = face.baked->FindGlyph(static_cast<ImWchar>(c));
+				if (!glyph)
+					continue;
+				const float advance = glyph->AdvanceX * face.scale + type.spacing;
+				if (glyph->Visible)
+				{
+					dl->PrimReserve(6, 4);
+					dl->PrimRectUV(ImVec2(x + glyph->X0 * face.scale, y + glyph->Y0 * face.scale), ImVec2(x + glyph->X1 * face.scale, y + glyph->Y1 * face.scale),
+						ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), col);
+				}
+				x += advance;
+			}
+		}
+
+		bool Ideograph(unsigned int c) { return c >= 0x2E80 && !(c >= 0xAC00 && c <= 0xD7AF); }
+
+		bool In(unsigned int c, std::initializer_list<unsigned int> set)
+		{
+			return std::find(set.begin(), set.end(), c) != set.end();
+		}
+
+		bool StaysWithPrevious(unsigned int c)
+		{
+			return In(c, { 0x3001, 0x3002, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF01, 0xFF1F, 0xFF09, 0x300D, 0x300F, 0x3011, 0x3009, 0x300B, 0x201D, 0x2019, 0x30FC, 0x30FB, 0x2026,
+				0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7,
+				'%', ',', '.', ')', ':', ';', '!', '?' });
+		}
+
+		bool StaysWithNext(unsigned int c)
+		{
+			return In(c, { 0xFF08, 0x300C, 0x300E, 0x3010, 0x3008, 0x300A, 0x201C, 0x2018, '(' });
+		}
+
+		bool Letter(unsigned int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+		bool BreaksBetween(unsigned int before, unsigned int previous, unsigned int c)
+		{
+			if (previous == ' ')
+				return c != ' ';
+			if (c == ' ')
+				return false;
+			if (previous == '-' || previous == '/')
+				return Letter(before) && Letter(c);
+			return (Ideograph(c) || Ideograph(previous)) && !StaysWithPrevious(c) && !StaysWithNext(previous);
+		}
+
+		Block Fill(const Type& type, const Face& face, const char* text, const char* end, float width)
+		{
+			struct Spot { const char* at = nullptr; float used = 0.0f; };
+			Block block;
+			const char* start = text;
+			float used = 0.0f, visible = 0.0f;
+			Spot spot;
+			unsigned int before = 0, previous = 0;
+
+			auto close = [&](const char* to, float lineWidth)
+			{
+				const char* last = to;
+				while (last > start && last[-1] == ' ')
+					last--;
+				block.lines.emplace_back(start, last);
+				block.width = std::max(block.width, lineWidth);
+			};
+
+			for (const char* p = text; p < end;)
+			{
+				unsigned int c = 0;
+				const char* next = Next(p, end, c);
+				if (c == '\n')
+				{
+					close(p, visible);
+					start = next;
+					used = visible = 0.0f;
+					spot = {};
+					before = previous = 0;
+					p = next;
+					continue;
+				}
+				const float advance = face.baked->GetCharAdvance(static_cast<ImWchar>(c)) * face.scale + type.spacing;
+				if (previous && BreaksBetween(before, previous, c))
+				{
+					spot.at = p;
+					spot.used = used;
+				}
+				if (c != ' ' && used + advance > width + 0.01f && p > start)
+				{
+					if (spot.at)
+					{
+						float gap = 0.0f;
+						for (const char* back = spot.at; back > start && back[-1] == ' '; back--)
+							gap += face.baked->GetCharAdvance(' ') * face.scale + type.spacing;
+						close(spot.at, spot.used - gap);
+						start = spot.at;
+						used -= spot.used;
+					}
+					else
+					{
+						close(p, used);
+						start = p;
+						used = 0.0f;
+					}
+					spot = {};
+				}
+				used += advance;
+				if (c != ' ')
+					visible = used;
+				before = previous;
+				previous = c;
+				p = next;
+			}
+			close(end, visible);
+			block.height = type.line * static_cast<float>(block.lines.size());
+			return block;
+		}
+
+		float Along(ImVec2 p, ImVec2 a, ImVec2 b, float degrees)
+		{
+			const float angle = degrees * Pi / 180.0f;
+			const ImVec2 dir(std::sin(angle), -std::cos(angle));
+			const float length = std::fabs((b.x - a.x) * dir.x) + std::fabs((b.y - a.y) * dir.y);
+			return 0.5f + ((p.x - (a.x + b.x) * 0.5f) * dir.x + (p.y - (a.y + b.y) * 0.5f) * dir.y) / std::max(length, 0.001f);
+		}
+
+		unsigned At(const Stop* stops, size_t count, float t)
+		{
+			if (t <= stops[0].at)
+				return stops[0].rgb;
+			for (size_t i = 1; i < count; i++)
+				if (t <= stops[i].at)
+					return Mix(stops[i - 1].rgb, stops[i].rgb, (t - stops[i - 1].at) / std::max(stops[i].at - stops[i - 1].at, 0.0001f));
+			return stops[count - 1].rgb;
+		}
+
+		std::vector<ImVec2> Rounded(ImDrawList* dl, ImVec2 a, ImVec2 b, float radius)
+		{
+			dl->PathClear();
+			dl->PathRect(a, b, radius);
+			std::vector<ImVec2> points(dl->_Path.begin(), dl->_Path.end());
+			dl->PathClear();
+			return points;
+		}
+
+		void Curve(std::vector<ImVec2>& line, ImVec2 b, ImVec2 c, ImVec2 d)
+		{
+			const ImVec2 a = line.back();
+			for (int i = 1; i <= 14; i++)
+			{
+				const float t = static_cast<float>(i) / 14.0f, u = 1.0f - t;
+				const float ka = u * u * u, kb = 3.0f * u * u * t, kc = 3.0f * u * t * t, kd = t * t * t;
+				line.emplace_back(ka * a.x + kb * b.x + kc * c.x + kd * d.x, ka * a.y + kb * b.y + kc * c.y + kd * d.y);
+			}
+		}
+
+		struct Figure
+		{
+			std::vector<ImVec2> points;
+			bool closed = false;
+		};
+
+		std::vector<Figure> Trace(const char* spec)
+		{
+			std::vector<Figure> figures;
+			char command = 0;
+			ImVec2 handle;
+			const char* p = spec;
+			auto number = [&]
+			{
+				char* end = nullptr;
+				const float v = std::strtof(p, &end);
+				p = end == p ? p + 1 : end;
+				return v;
+			};
+			auto point = [&]
+			{
+				const float x = number(), y = number();
+				return ImVec2(x, y);
+			};
+			while (true)
+			{
+				while (*p == ' ' || *p == ',')
+					p++;
+				if (!*p)
+					break;
+				if (Letter(static_cast<unsigned char>(*p)))
+					command = *p++;
+				if (command == 'Z')
+				{
+					figures.back().closed = true;
+					continue;
+				}
+				if (command == 'M')
+				{
+					figures.emplace_back();
+					figures.back().points.push_back(point());
+					command = 'L';
+					continue;
+				}
+				std::vector<ImVec2>& line = figures.back().points;
+				const ImVec2 from = line.back();
+				switch (command)
+				{
+				case 'L':
+					line.push_back(point());
+					break;
+				case 'H':
+					line.emplace_back(number(), from.y);
+					break;
+				case 'V':
+					line.emplace_back(from.x, number());
+					break;
+				case 'Q':
+				{
+					const ImVec2 q = point(), to = point();
+					Curve(line, ImVec2(from.x + (q.x - from.x) * 2.0f / 3.0f, from.y + (q.y - from.y) * 2.0f / 3.0f), ImVec2(to.x + (q.x - to.x) * 2.0f / 3.0f, to.y + (q.y - to.y) * 2.0f / 3.0f), to);
+					break;
+				}
+				case 'C':
+				{
+					const ImVec2 b = point();
+					handle = point();
+					Curve(line, b, handle, point());
+					break;
+				}
+				case 'S':
+				{
+					const ImVec2 b(2.0f * from.x - handle.x, 2.0f * from.y - handle.y);
+					handle = point();
+					Curve(line, b, handle, point());
+					break;
+				}
+				default:
+					return figures;
+				}
+			}
+			return figures;
+		}
 	}
+
+	void SetContentScale(float scale) { contentScale = scale > 0.0f ? scale : 1.0f; }
+	void SetView(ImVec2 size)
+	{
+		view = size;
+		F = loc::Current() == loc::Lang::Chinese ? chineseFonts : usualFonts;
+	}
+
+	float S() { return displayScale * contentScale; }
+	float px(float css) { return css * S(); }
+	float rem(float amount) { return amount * Clamp(10.0f + 0.0038f * view.x / displayScale, 14.0f, 22.0f) * S(); }
+	float vw(float percent, float least, float most) { return Clamp(view.x / displayScale * percent * 0.01f, least, most) * S(); }
+	float vh(float percent, float least, float most) { return Clamp(view.y / displayScale * percent * 0.01f, least, most) * S(); }
+	float cq(float percent, float least, float most) { return Clamp(Container() * percent * 0.01f, least, most) * S(); }
+	float Container() { return view.x / S(); }
+	float Gutter() { return vw(2.4f, 16.0f, 48.0f); }
+	float Space() { return vw(1.35f, 14.0f, 30.0f); }
+	float Radius() { return vw(1.45f, 16.0f, 32.0f); }
+	float Hair() { return std::max(1.0f, std::floor(S())); }
+	float Snap(float v) { return std::floor(v + 0.5f); }
 
 	ImVec4 ColV(unsigned rgb, float alpha)
 	{
-		float r = ((rgb >> 16) & 0xff) / 255.0f;
-		float g = ((rgb >> 8) & 0xff) / 255.0f;
-		float b = (rgb & 0xff) / 255.0f;
-		if (g_srgb)
+		float r = static_cast<float>(rgb >> 16 & 0xff) / 255.0f;
+		float g = static_cast<float>(rgb >> 8 & 0xff) / 255.0f;
+		float b = static_cast<float>(rgb & 0xff) / 255.0f;
+		if (srgb)
 		{
 			r = ToLinear(r);
 			g = ToLinear(g);
 			b = ToLinear(b);
 		}
-		return ImVec4(r, g, b, alpha);
+		return ImVec4(r, g, b, alpha * opacity);
 	}
 
 	ImU32 Col(unsigned rgb, float alpha)
@@ -52,722 +459,460 @@ namespace ui
 		return ImGui::ColorConvertFloat4ToU32(ColV(rgb, alpha));
 	}
 
-	void Init(float displayScale, bool srgbFramebuffer)
+	unsigned Mix(unsigned a, unsigned b, float t)
 	{
-		g_displayScale = displayScale;
-		g_srgb = srgbFramebuffer;
+		unsigned mixed = 0;
+		for (int shift = 0; shift <= 16; shift += 8)
+		{
+			const float x = static_cast<float>(a >> shift & 0xff), y = static_cast<float>(b >> shift & 0xff);
+			mixed |= static_cast<unsigned>(Clamp(x + (y - x) * t, 0.0f, 255.0f) + 0.5f) << shift;
+		}
+		return mixed;
+	}
+
+	void PushOpacity(float amount)
+	{
+		opacities.push_back(opacity);
+		opacity *= amount;
+	}
+
+	void PopOpacity()
+	{
+		opacity = opacities.back();
+		opacities.pop_back();
+	}
+
+	void Init(float scale, bool srgbFramebuffer)
+	{
+		displayScale = scale > 0.0f ? scale : 1.0f;
+		srgb = srgbFramebuffer;
 
 		ImGuiIO& io = ImGui::GetIO();
-
-		ImFontConfig cfg;
-		cfg.PixelSnapH = false;
-		cfg.OversampleH = 2;
-		cfg.OversampleV = 2;
-
-		const float base = FontPx(13.0f);
+		const float base = 20.0f;
 
 #ifdef _WIN32
-		const char* jaCandidates[] = { "C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\meiryo.ttc" };
-		const char* scCandidates[] = { "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\msyhl.ttc", "C:\\Windows\\Fonts\\simhei.ttf" };
-		const char* koCandidates[] = { "C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\malgunsl.ttf" };
+		const std::vector<Extra> normal = {
+			FirstFont({ "C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\meiryo.ttc" }),
+			FirstFont({ "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\msyhl.ttc", "C:\\Windows\\Fonts\\simhei.ttf" }),
+			FirstFont({ "C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\malgunsl.ttf" }),
+		};
+		const std::vector<Extra> heavy = {
+			FirstFont({ "C:\\Windows\\Fonts\\YuGothB.ttc", "C:\\Windows\\Fonts\\meiryob.ttc" }),
+			FirstFont({ "C:\\Windows\\Fonts\\msyhbd.ttc" }),
+			FirstFont({ "C:\\Windows\\Fonts\\malgunbd.ttf" }),
+		};
 #else
-		// one file with all three languages. SteamVR starts the app in a container that has the fonts of the system in /run/host
-		const char* jaCandidates[] = {
-			"/run/host/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-			"/run/host/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-			"/run/host/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc" };
-		const char* scCandidates[] = { "" };
-		const char* koCandidates[] = { "" };
+		const std::vector<Extra> normal = {
+			FirstFont({
+				"/run/host/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+				"/run/host/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+				"/run/host/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc" }),
+		};
+		const std::vector<Extra> heavy = {
+			FirstFont({
+				"/run/host/fonts/noto-cjk/NotoSansCJK-Bold.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+				"/run/host/fonts/opentype/noto/NotoSansCJK-Bold.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+				"/run/host/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Bold.ttc", "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Bold.ttc" }),
+		};
 #endif
-		const char* jaFont = nullptr;
-		const char* scFont = nullptr;
-		const char* koFont = nullptr;
-		for (const char* p : jaCandidates) { FILE* f = fopen(p, "rb"); if (f) { fclose(f); jaFont = p; break; } }
-		for (const char* p : scCandidates) { FILE* f = fopen(p, "rb"); if (f) { fclose(f); scFont = p; break; } }
-		for (const char* p : koCandidates) { FILE* f = fopen(p, "rb"); if (f) { fclose(f); koFont = p; break; } }
 
-		ImFontConfig cjk;
-		cjk.MergeMode = true;
-		cjk.PixelSnapH = false;
-		cjk.OversampleH = 2;
-		cjk.OversampleV = 2;
-
-		auto addWithCjk = [&](const void* data, int size) {
-			ImFont* font = io.Fonts->AddFontFromMemoryCompressedTTF(data, size, base, &cfg);
-			if (jaFont) io.Fonts->AddFontFromFileTTF(jaFont, base, &cjk);
-			if (scFont) io.Fonts->AddFontFromFileTTF(scFont, base, &cjk);
-			if (koFont) io.Fonts->AddFontFromFileTTF(koFont, base, &cjk);
+		auto add = [&](const void* data, int size, float height, bool bold, bool chineseFirst)
+		{
+			ImFontConfig own;
+			own.PixelSnapH = false;
+			own.OversampleH = 2;
+			own.OversampleV = 1;
+			own.RasterizerMultiply = 1.3f;
+			ImFont* font = io.Fonts->AddFontFromMemoryCompressedTTF(data, size, base, &own);
+			for (size_t n = 0; n < normal.size(); n++)
+			{
+				const size_t i = chineseFirst && normal.size() > 1 && n < 2 ? 1 - n : n;
+				const Extra& extra = bold && heavy[i].height > 0.0f ? heavy[i] : normal[i];
+				if (extra.height <= 0.0f)
+					continue;
+				ImFontConfig merged = own;
+				merged.MergeMode = true;
+				merged.FontDataOwnedByAtlas = false;
+				io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(extra.file.data), static_cast<int>(extra.file.size), base * extra.height / height, &merged);
+			}
 			return font;
 		};
 
-		F.regular = addWithCjk(Manrope400_compressed_data, (int)Manrope400_compressed_size);
-		F.medium = addWithCjk(Manrope500_compressed_data, (int)Manrope500_compressed_size);
-		F.semibold = addWithCjk(Manrope600_compressed_data, (int)Manrope600_compressed_size);
-		F.bold = addWithCjk(Manrope700_compressed_data, (int)Manrope700_compressed_size);
-		F.mono = addWithCjk(JetBrainsMono400_compressed_data, (int)JetBrainsMono400_compressed_size);
-		F.monoMedium = addWithCjk(JetBrainsMono500_compressed_data, (int)JetBrainsMono500_compressed_size);
-		io.FontDefault = F.regular;
+		for (const bool chineseFirst : { false, true })
+		{
+			Fonts& set = chineseFirst ? chineseFonts : usualFonts;
+			set.medium = add(Manrope500_compressed_data, static_cast<int>(Manrope500_compressed_size), TextHeight, false, chineseFirst);
+			set.semibold = add(Manrope600_compressed_data, static_cast<int>(Manrope600_compressed_size), TextHeight, true, chineseFirst);
+			set.bold = add(Manrope700_compressed_data, static_cast<int>(Manrope700_compressed_size), TextHeight, true, chineseFirst);
+			set.mono = add(JetBrainsMono500_compressed_data, static_cast<int>(JetBrainsMono500_compressed_size), MonoHeight, false, chineseFirst);
+		}
+		F = usualFonts;
+		io.FontDefault = F.medium;
 
 		ImGuiStyle& style = ImGui::GetStyle();
 		style = ImGuiStyle();
-		style.WindowPadding = ImVec2(px(10.0f), px(8.0f));
-		style.WindowRounding = 0.0f;
+		style.WindowPadding = ImVec2(0.0f, 0.0f);
 		style.WindowBorderSize = 0.0f;
-		style.PopupRounding = px(4.0f);
-		style.PopupBorderSize = 1.0f;
-		style.FramePadding = ImVec2(px(6.0f), px(4.0f));
 		style.ItemSpacing = ImVec2(0.0f, 0.0f);
 		style.ItemInnerSpacing = ImVec2(0.0f, 0.0f);
-		style.ScrollbarSize = px(10.0f);
-		style.ScrollbarRounding = px(5.0f);
+		style.ScrollbarPadding = 2.0f;
+		style.ScrollbarRounding = 99.0f;
+		style.CircleTessellationMaxError = 0.1f;
 		style.FontSizeBase = base;
 
 		ImVec4* c = style.Colors;
-		c[ImGuiCol_Text] = ColV(P.text);
-		c[ImGuiCol_TextDisabled] = ColV(P.textDisabled);
-		c[ImGuiCol_WindowBg] = ColV(P.card);
-		c[ImGuiCol_ChildBg] = ColV(P.card, 0.0f);
-		c[ImGuiCol_PopupBg] = ColV(P.card);
-		c[ImGuiCol_Border] = ColV(P.borderButton);
+		c[ImGuiCol_Text] = ColV(P.ink);
+		c[ImGuiCol_TextDisabled] = ColV(P.dim);
+		c[ImGuiCol_TextSelectedBg] = ColV(P.violet, 0.35f);
+		c[ImGuiCol_WindowBg] = ColV(P.page);
+		c[ImGuiCol_ChildBg] = ColV(P.page, 0.0f);
+		c[ImGuiCol_PopupBg] = ColV(P.modal);
+		c[ImGuiCol_Border] = ColV(P.modalEdge);
 		c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-		c[ImGuiCol_FrameBg] = ColV(P.inputBg);
-		c[ImGuiCol_FrameBgHovered] = ColV(P.button);
-		c[ImGuiCol_FrameBgActive] = ColV(P.buttonHover);
-		c[ImGuiCol_ScrollbarBg] = ColV(P.card, 0.0f);
-		c[ImGuiCol_ScrollbarGrab] = ColV(P.borderButton);
-		c[ImGuiCol_ScrollbarGrabHovered] = ColV(P.stepHover);
-		c[ImGuiCol_ScrollbarGrabActive] = ColV(P.stepHover);
-		c[ImGuiCol_Button] = ColV(P.button);
-		c[ImGuiCol_ButtonHovered] = ColV(P.buttonHover);
-		c[ImGuiCol_ButtonActive] = ColV(P.stepHover);
-		c[ImGuiCol_ModalWindowDimBg] = ColV(P.overlay, 0.9f);
-		c[ImGuiCol_NavCursor] = ColV(P.accent, 0.0f);
+		c[ImGuiCol_FrameBg] = ColV(P.field);
+		c[ImGuiCol_FrameBgHovered] = ColV(P.field);
+		c[ImGuiCol_FrameBgActive] = ColV(P.field);
+		c[ImGuiCol_ScrollbarBg] = ColV(P.page, 0.0f);
+		c[ImGuiCol_ScrollbarGrab] = ColV(P.scroll);
+		c[ImGuiCol_ScrollbarGrabHovered] = ColV(P.radio);
+		c[ImGuiCol_ScrollbarGrabActive] = ColV(P.radio);
+		c[ImGuiCol_ModalWindowDimBg] = ColV(P.backdrop, 0.66f);
+		c[ImGuiCol_NavCursor] = ColV(P.violet, 0.0f);
 	}
 
-	float FontPx(float designSize)
+	Type Sized(ImFont* font, float em, float spacing, float line)
 	{
-		float v = px(designSize);
-		float r = std::floor(v + 0.5f);
-		return r < 1.0f ? 1.0f : r;
+		return { font, em, spacing * em, line * em };
 	}
 
-	void PushFont(ImFont* font, float designSize)
+	Type Text(ImFont* font, float amount, float spacing, float line)
 	{
-		ImGui::PushFont(font ? font : F.regular, FontPx(designSize));
+		return Sized(font, rem(amount), spacing, line);
 	}
 
-	void PopFont()
+	Type Body() { return Text(F.medium, 1.0f); }
+	Type Strong() { return Text(F.bold, 1.0f, -0.02f); }
+	Type Small() { return Text(F.medium, 0.92f, 0.0f, 1.55f); }
+	Type Heading() { return Text(F.bold, 1.22f, -0.02f); }
+	Type Mono(float amount) { return Text(F.mono, amount, 0.0f, 1.32f); }
+
+	float ImGuiSize(const Type& type)
 	{
-		ImGui::PopFont();
+		return std::max(4.0f, std::floor(type.em * (type.font == F.mono ? MonoHeight : TextHeight) * 8.0f + 0.5f) / 8.0f);
 	}
 
-	ImVec2 TextSize(ImFont* font, float designSize, const char* text, float wrapDesignWidth)
-	{
-		text = loc::tr(text);
-		PushFont(font, designSize);
-		ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrapDesignWidth > 0.0f ? px(wrapDesignWidth) : -1.0f);
-		PopFont();
-		return size;
-	}
-
-	void Text(ImFont* font, float designSize, unsigned rgb, const char* text)
+	float Width(const Type& type, const char* text)
 	{
 		text = loc::tr(text);
-		ImVec2 c = ImGui::GetCursorScreenPos();
-		ImGui::SetCursorScreenPos(ImVec2(std::floor(c.x + 0.5f), std::floor(c.y + 0.5f)));
-		PushFont(font, designSize);
-		ImGui::PushStyleColor(ImGuiCol_Text, ColV(rgb));
-		ImGui::TextUnformatted(text);
-		ImGui::PopStyleColor();
-		PopFont();
+		return Measure(type, FaceOf(type), text, text + std::strlen(text));
 	}
 
-	void TextWrapped(ImFont* font, float designSize, unsigned rgb, float wrapDesignWidth, const char* text)
+	Block Wrap(const Type& type, const char* text, float width, bool balance)
 	{
 		text = loc::tr(text);
-		ImVec2 c = ImGui::GetCursorScreenPos();
-		ImGui::SetCursorScreenPos(ImVec2(std::floor(c.x + 0.5f), std::floor(c.y + 0.5f)));
-		PushFont(font, designSize);
-		ImGui::PushStyleColor(ImGuiCol_Text, ColV(rgb));
-		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(wrapDesignWidth));
-		ImGui::TextUnformatted(text);
-		ImGui::PopTextWrapPos();
-		ImGui::PopStyleColor();
-		PopFont();
-	}
-
-	void DrawText(ImDrawList* dl, ImFont* font, float designSize, ImVec2 pos, unsigned rgb, const char* text)
-	{
-		text = loc::tr(text);
-		dl->AddText(font ? font : F.regular, FontPx(designSize), ImVec2(std::floor(pos.x + 0.5f), std::floor(pos.y + 0.5f)), Col(rgb), text);
-	}
-
-	void DrawTextCentered(ImDrawList* dl, ImFont* font, float designSize, ImVec2 center, unsigned rgb, const char* text)
-	{
-		text = loc::tr(text);
-		ImFont* f = font ? font : F.regular;
-		const float fs = FontPx(designSize);
-		ImVec2 size = f->CalcTextSizeA(fs, FLT_MAX, 0.0f, text);
-		dl->AddText(f, fs, ImVec2(std::floor(center.x - size.x * 0.5f + 0.5f), std::floor(center.y - size.y * 0.5f + 0.5f)), Col(rgb), text);
-	}
-
-	void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float designSize, ImU32 col, float designThickness)
-	{
-		const float s = px(designSize);
-		const float t = px(designThickness);
-		switch (icon)
+		const char* end = text + std::strlen(text);
+		if (text == end)
+			return {};
+		const Face face = FaceOf(type);
+		Block block = Fill(type, face, text, end, width);
+		if (balance && block.lines.size() > 1)
 		{
-		case Icon::Check:
-		{
-			ImVec2 p[3] = {
-				ImVec2(c.x - 0.36f * s, c.y + 0.02f * s),
-				ImVec2(c.x - 0.10f * s, c.y + 0.28f * s),
-				ImVec2(c.x + 0.40f * s, c.y - 0.30f * s)
-			};
-			dl->AddPolyline(p, 3, col, 0, t);
-			break;
-		}
-		case Icon::Ring:
-			dl->AddCircle(c, s * 0.5f, col, 0, t);
-			break;
-		case Icon::Dot:
-			dl->AddCircleFilled(c, s * 0.5f, col);
-			break;
-		case Icon::ArrowLeft:
-		case Icon::ArrowRight:
-		case Icon::ArrowUp:
-		case Icon::ArrowDown:
-		{
-			float a = icon == Icon::ArrowRight ? 0.0f : icon == Icon::ArrowDown ? 1.5707963f : icon == Icon::ArrowLeft ? 3.1415926f : -1.5707963f;
-			auto R = [&](float x, float y) {
-				return ImVec2(c.x + (x * std::cos(a) - y * std::sin(a)) * s, c.y + (x * std::sin(a) + y * std::cos(a)) * s);
-			};
-			dl->AddLine(R(-0.45f, 0.0f), R(0.45f, 0.0f), col, t);
-			dl->AddLine(R(0.45f, 0.0f), R(0.10f, -0.33f), col, t);
-			dl->AddLine(R(0.45f, 0.0f), R(0.10f, 0.33f), col, t);
-			break;
-		}
-		case Icon::Cross:
-			dl->AddLine(ImVec2(c.x - 0.35f * s, c.y - 0.35f * s), ImVec2(c.x + 0.35f * s, c.y + 0.35f * s), col, t);
-			dl->AddLine(ImVec2(c.x - 0.35f * s, c.y + 0.35f * s), ImVec2(c.x + 0.35f * s, c.y - 0.35f * s), col, t);
-			break;
-		case Icon::Minus:
-			dl->AddLine(ImVec2(c.x - 0.4f * s, c.y), ImVec2(c.x + 0.4f * s, c.y), col, t);
-			break;
-		case Icon::Plus:
-			dl->AddLine(ImVec2(c.x - 0.4f * s, c.y), ImVec2(c.x + 0.4f * s, c.y), col, t);
-			dl->AddLine(ImVec2(c.x, c.y - 0.4f * s), ImVec2(c.x, c.y + 0.4f * s), col, t);
-			break;
-		case Icon::Square:
-			dl->AddRect(ImVec2(c.x - 0.38f * s, c.y - 0.38f * s), ImVec2(c.x + 0.38f * s, c.y + 0.38f * s), col, 0.0f, 0, t);
-			break;
-		}
-	}
-
-	static unsigned LerpRgb(unsigned a, unsigned b, float t)
-	{
-		auto ch = [&](int shift) {
-			float x = (float)((a >> shift) & 0xff), y = (float)((b >> shift) & 0xff);
-			int v = (int)std::lround(x + (y - x) * t);
-			return (unsigned)std::min(255, std::max(0, v)) << shift;
-		};
-		return ch(16) | ch(8) | ch(0);
-	}
-
-	static unsigned RingColor(float t)
-	{
-		t = std::min(1.0f, std::max(0.0f, t));
-		for (int i = 0; i < 4; i++)
-		{
-			if (t <= P.ringStops[i + 1])
+			float least = width / static_cast<float>(block.lines.size() + 1), most = width;
+			for (int i = 0; i < 10; i++)
 			{
-				float span = P.ringStops[i + 1] - P.ringStops[i];
-				return LerpRgb(P.ring[i], P.ring[i + 1], span > 0.0f ? (t - P.ringStops[i]) / span : 0.0f);
-			}
-		}
-		return P.ring[4];
-	}
-
-	void DrawGradientRing(ImDrawList* dl, ImVec2 c, float outerRadius, float thickness)
-	{
-		const int n = 256;
-		const float feather = 1.0f;
-		const float radius[4] = { outerRadius + feather * 0.5f, outerRadius - feather * 0.5f, outerRadius - thickness + feather * 0.5f, outerRadius - thickness - feather * 0.5f };
-		const float alpha[4] = { 0.0f, 1.0f, 1.0f, 0.0f };
-		const float lineLength = 2.0f * outerRadius * 1.41421356f;
-		const ImVec2 dir(-0.70710678f, 0.70710678f);
-		const ImVec2 uv = dl->_Data->TexUvWhitePixel;
-
-		dl->PrimReserve(n * 18, n * 4);
-		const unsigned int base = dl->_VtxCurrentIdx;
-		for (int i = 0; i < n; i++)
-		{
-			float a = 6.28318531f * (float)i / (float)n;
-			ImVec2 u(std::cos(a), std::sin(a));
-			for (int k = 0; k < 4; k++)
-			{
-				ImVec2 pos(c.x + u.x * radius[k], c.y + u.y * radius[k]);
-				float t = 0.5f + ((pos.x - c.x) * dir.x + (pos.y - c.y) * dir.y) / lineLength;
-				dl->PrimWriteVtx(pos, uv, Col(RingColor(t), alpha[k]));
-			}
-		}
-		for (int i = 0; i < n; i++)
-		{
-			int j = (i + 1) % n;
-			for (int b = 0; b < 3; b++)
-			{
-				ImDrawIdx v0 = (ImDrawIdx)(base + i * 4 + b), v1 = (ImDrawIdx)(base + i * 4 + b + 1);
-				ImDrawIdx w0 = (ImDrawIdx)(base + j * 4 + b), w1 = (ImDrawIdx)(base + j * 4 + b + 1);
-				dl->PrimWriteIdx(v0); dl->PrimWriteIdx(w0); dl->PrimWriteIdx(w1);
-				dl->PrimWriteIdx(v0); dl->PrimWriteIdx(w1); dl->PrimWriteIdx(v1);
-			}
-		}
-	}
-
-	bool HoverHand()
-	{
-		if (ImGui::IsItemHovered())
-		{
-			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-			return true;
-		}
-		return false;
-	}
-
-	bool TabItem(const char* label, bool active)
-	{
-		ImFont* font = active ? F.semibold : F.medium;
-		ImVec2 text = TextSize(font, 13.0f, label);
-		ImVec2 size(text.x + px(28.0f), text.y + px(22.0f));
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton(label, size);
-		bool hovered = HoverHand();
-		bool clicked = ImGui::IsItemClicked();
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		unsigned color = active || hovered ? P.textStrong : P.textMuted;
-		DrawText(dl, font, 13.0f, ImVec2(p.x + px(14.0f), p.y + px(11.0f)), color, label);
-		if (active)
-			dl->AddRectFilled(ImVec2(p.x, p.y + size.y - px(2.0f)), ImVec2(p.x + size.x, p.y + size.y), Col(P.accent));
-		return clicked;
-	}
-
-	bool Button(const char* label, const ButtonOpts& o)
-	{
-		ImFont* font = o.font;
-		if (!font)
-			font = (o.kind == ButtonKind::Primary || o.kind == ButtonKind::Danger) ? F.semibold : (o.kind == ButtonKind::Ghost ? F.regular : F.medium);
-
-		ImVec2 text = TextSize(font, o.fontSize, label);
-		float w = o.width > 0.0f ? px(o.width) : std::max(text.x + 2.0f * px(o.padX), px(o.minWidth));
-		float h = text.y + 2.0f * px(o.padY);
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton(label, ImVec2(w, h));
-		bool hovered = o.enabled && ImGui::IsItemHovered();
-		if (hovered)
-			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-		bool clicked = o.enabled && ImGui::IsItemClicked();
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		float r = px(4.0f);
-		unsigned textColor = P.text;
-		switch (o.kind)
-		{
-		case ButtonKind::Secondary:
-			dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(hovered ? P.buttonHover : P.button), r);
-			dl->AddRect(p, ImVec2(p.x + w, p.y + h), Col(!o.enabled ? P.borderStrong : (hovered && o.hoverBorder ? o.hoverBorder : P.borderButton)), r);
-			textColor = o.enabled ? P.text : P.textDisabled;
-			break;
-		case ButtonKind::Primary:
-			dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(hovered ? P.accentHover : P.accent), r);
-			textColor = P.textOnAccent;
-			break;
-		case ButtonKind::Danger:
-			dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), Col(hovered ? P.dangerHover : P.danger), r);
-			textColor = 0xffffff;
-			break;
-		case ButtonKind::Ghost:
-			textColor = hovered ? P.linkHover : P.link;
-			break;
-		}
-		DrawText(dl, font, o.fontSize, ImVec2(p.x + (w - text.x) * 0.5f, p.y + px(o.padY)), textColor, label);
-		return clicked;
-	}
-
-	bool Link(const char* label, float fontSize)
-	{
-		ButtonOpts o;
-		o.kind = ButtonKind::Ghost;
-		o.padX = 0.0f;
-		o.padY = 2.0f;
-		o.fontSize = fontSize;
-		return Button(label, o);
-	}
-
-	bool Checkbox(const char* label, bool* value, float rowPadY)
-	{
-		const float box = px(16.0f);
-		const float gap = px(11.0f);
-		ImVec2 text = TextSize(F.regular, 13.0f, label);
-		float h = std::max(box, text.y) + 2.0f * px(rowPadY);
-		float w = box + gap + text.x;
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton(label, ImVec2(w, h));
-		HoverHand();
-		bool clicked = ImGui::IsItemClicked();
-		if (clicked)
-			*value = !*value;
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		float cy = p.y + h * 0.5f;
-		ImVec2 b0(p.x, cy - box * 0.5f), b1(p.x + box, cy + box * 0.5f);
-		float r = px(3.0f);
-		if (*value)
-		{
-			dl->AddRectFilled(b0, b1, Col(P.accent), r);
-			DrawIcon(dl, Icon::Check, ImVec2((b0.x + b1.x) * 0.5f, cy), 11.0f, Col(P.textOnAccent), 1.8f);
-		}
-		else
-		{
-			dl->AddRectFilled(b0, b1, Col(P.inputBg), r);
-			dl->AddRect(b0, b1, Col(P.checkBorder), r);
-		}
-		DrawText(dl, F.regular, 13.0f, ImVec2(p.x + box + gap, cy - text.y * 0.5f), P.text, label);
-		return clicked;
-	}
-
-	bool Radio(const char* label, bool active)
-	{
-		const float d = px(16.0f);
-		const float gap = px(11.0f);
-		ImVec2 text = TextSize(F.regular, 13.0f, label);
-		float h = std::max(d, text.y);
-		float w = d + gap + text.x;
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton(label, ImVec2(w, h));
-		HoverHand();
-		bool clicked = ImGui::IsItemClicked();
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		ImVec2 c(p.x + d * 0.5f, p.y + h * 0.5f);
-		if (active)
-		{
-			dl->AddCircleFilled(c, d * 0.5f, Col(P.accent));
-			dl->AddCircleFilled(c, d * 0.5f - px(1.0f), Col(P.card));
-			dl->AddCircleFilled(c, d * 0.5f - px(4.0f), Col(P.accent));
-		}
-		else
-		{
-			dl->AddCircleFilled(c, d * 0.5f, Col(P.inputBg));
-			dl->AddCircle(c, d * 0.5f, Col(P.checkBorder), 0, 1.0f);
-		}
-		DrawText(dl, F.regular, 13.0f, ImVec2(p.x + d + gap, c.y - text.y * 0.5f), P.text, label);
-		return clicked;
-	}
-
-	void Hint(const char* text, float designWidth)
-	{
-		TextWrapped(F.regular, 12.0f, P.textDim, designWidth, text);
-	}
-
-	static bool OptionRow(const char* label, const char* hint, bool isRadio, bool on, float designWidth, bool enabled = true)
-	{
-		hint = loc::tr(hint);
-		const float box = px(16.0f);
-		const float gap = px(11.0f);
-		const float padY = px(11.0f);
-		const float w = px(designWidth);
-		const float textW = designWidth - 16.0f - 11.0f;
-
-		ImVec2 labelSize = TextSize(F.regular, 13.0f, label);
-		ImVec2 hintSize = (hint && *hint) ? TextSize(F.regular, 12.0f, hint, textW) : ImVec2(0, 0);
-		float textH = labelSize.y + ((hint && *hint) ? px(3.0f) + hintSize.y : 0.0f);
-		float h = padY + std::max(box, textH) + padY;
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::PushID(label);
-		ImGui::InvisibleButton("##row", ImVec2(w, h));
-		ImGui::PopID();
-		bool clicked = false;
-		if (enabled)
-		{
-			HoverHand();
-			clicked = ImGui::IsItemClicked();
-		}
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		float cy = p.y + padY + labelSize.y * 0.5f;
-		if (isRadio)
-		{
-			ImVec2 c(p.x + box * 0.5f, cy);
-			if (on)
-			{
-				dl->AddCircleFilled(c, box * 0.5f, Col(P.accent));
-				dl->AddCircleFilled(c, box * 0.5f - px(1.0f), Col(P.card));
-				dl->AddCircleFilled(c, box * 0.5f - px(4.0f), Col(P.accent));
-			}
-			else
-			{
-				dl->AddCircleFilled(c, box * 0.5f, Col(P.inputBg));
-				dl->AddCircle(c, box * 0.5f, Col(P.checkBorder), 0, 1.0f);
-			}
-		}
-		else
-		{
-			ImVec2 b0(p.x, cy - box * 0.5f), b1(p.x + box, cy + box * 0.5f);
-			float r = px(3.0f);
-			if (on && enabled)
-			{
-				dl->AddRectFilled(b0, b1, Col(P.accent), r);
-				DrawIcon(dl, Icon::Check, ImVec2((b0.x + b1.x) * 0.5f, cy), 11.0f, Col(P.textOnAccent), 1.8f);
-			}
-			else if (on)
-			{
-				dl->AddRectFilled(b0, b1, Col(P.checkBorder), r);
-				DrawIcon(dl, Icon::Check, ImVec2((b0.x + b1.x) * 0.5f, cy), 11.0f, Col(P.textDim), 1.8f);
-			}
-			else
-			{
-				dl->AddRectFilled(b0, b1, Col(P.inputBg), r);
-				dl->AddRect(b0, b1, Col(P.checkBorder), r);
-			}
-		}
-
-		float tx = p.x + box + gap;
-		DrawText(dl, F.regular, 13.0f, ImVec2(tx, p.y + padY), enabled ? P.text : P.textDim, label);
-		if (hint && *hint)
-			dl->AddText(F.regular, px(12.0f), ImVec2(tx, p.y + padY + labelSize.y + px(3.0f)), Col(P.textDim), hint, nullptr, px(textW));
-
-		dl->AddRectFilled(ImVec2(p.x, p.y + h - 1.0f), ImVec2(p.x + w, p.y + h), Col(P.rowRule));
-		return clicked;
-	}
-
-	bool CheckboxRow(const char* label, const char* hint, bool* value, float designWidth, bool enabled)
-	{
-		bool clicked = OptionRow(label, hint, false, *value, designWidth, enabled);
-		if (clicked)
-			*value = !*value;
-		return clicked;
-	}
-
-	bool RadioRow(const char* label, const char* hint, bool active, float designWidth)
-	{
-		return OptionRow(label, hint, true, active, designWidth);
-	}
-
-	bool DropdownRow(const char* label, const char* hint, int* index, const char* const* items, int count, float designWidth)
-	{
-		hint = loc::tr(hint);
-		const float comboW = 170.0f;
-		const float padY = px(11.0f);
-		const float w = px(designWidth);
-		const float textW = designWidth - comboW - 16.0f;
-
-		ImVec2 labelSize = TextSize(F.regular, 13.0f, label);
-		ImVec2 hintSize = (hint && *hint) ? TextSize(F.regular, 12.0f, hint, textW) : ImVec2(0, 0);
-		float textH = labelSize.y + ((hint && *hint) ? px(3.0f) + hintSize.y : 0.0f);
-		const float itemFont = 13.0f;
-		const float itemTextH = TextSize(F.medium, itemFont, "Ag").y;
-		const float frameH = itemTextH + 2.0f * px(9.0f);
-		float h = padY + std::max(frameH, textH) + padY;
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		DrawText(dl, F.regular, 13.0f, ImVec2(p.x, p.y + padY), P.text, label);
-		if (hint && *hint)
-			dl->AddText(F.regular, px(12.0f), ImVec2(p.x, p.y + padY + labelSize.y + px(3.0f)), Col(P.textDim), hint, nullptr, px(textW));
-
-		int current = (*index >= 0 && *index < count) ? *index : 0;
-		bool changed = false;
-		const float r = px(4.0f);
-		const float fw = px(comboW);
-
-		auto chevron = [](ImDrawList* d, ImVec2 c, bool up, ImU32 col) {
-			float s = px(4.0f), t = px(1.5f), dir = up ? -1.0f : 1.0f;
-			d->AddLine(ImVec2(c.x - s, c.y - dir * s * 0.5f), ImVec2(c.x, c.y + dir * s * 0.5f), col, t);
-			d->AddLine(ImVec2(c.x, c.y + dir * s * 0.5f), ImVec2(c.x + s, c.y - dir * s * 0.5f), col, t);
-		};
-
-		ImGui::PushID(label);
-		const bool wasOpen = ImGui::IsPopupOpen("##list");
-		ImVec2 f0(p.x + w - fw, p.y + padY);
-		ImGui::SetCursorScreenPos(f0);
-		ImGui::InvisibleButton("##frame", ImVec2(fw, frameH));
-		bool hovered = HoverHand();
-		if (ImGui::IsItemClicked() && !wasOpen)
-			ImGui::OpenPopup("##list");
-		bool active = hovered || wasOpen;
-		ImVec2 f1(f0.x + fw, f0.y + frameH);
-		dl->AddRectFilled(f0, f1, Col(active ? P.buttonHover : P.button), r);
-		dl->AddRect(f0, f1, Col(P.borderButton), r);
-		DrawText(dl, F.medium, itemFont, ImVec2(f0.x + px(12.0f), f0.y + px(9.0f)), P.text, items[current]);
-		chevron(dl, ImVec2(f1.x - px(16.0f), f0.y + frameH * 0.5f), wasOpen, Col(active ? P.textBright : P.textButton));
-
-		const float rowH = itemTextH + 2.0f * px(8.0f);
-		const float listPad = px(4.0f);
-		ImGui::SetNextWindowPos(ImVec2(f0.x, f1.y + px(4.0f)));
-		ImGui::SetNextWindowSize(ImVec2(fw, rowH * count + 2.0f * listPad));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-		ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, r);
-		ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
-		ImGui::PushStyleColor(ImGuiCol_PopupBg, ColV(P.button));
-		ImGui::PushStyleColor(ImGuiCol_Border, ColV(P.borderButton));
-		if (ImGui::BeginPopup("##list", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-		{
-			ImDrawList* pl = ImGui::GetWindowDrawList();
-			ImVec2 w0 = ImGui::GetWindowPos();
-			for (int i = 0; i < count; i++)
-			{
-				ImGui::SetCursorScreenPos(ImVec2(w0.x, w0.y + listPad + rowH * i));
-				ImVec2 r0 = ImGui::GetCursorScreenPos();
-				ImGui::PushID(i);
-				ImGui::InvisibleButton("##item", ImVec2(fw, rowH));
-				ImGui::PopID();
-				bool rowHovered = HoverHand();
-				bool selected = i == current;
-				if (rowHovered)
-					pl->AddRectFilled(ImVec2(r0.x + listPad, r0.y), ImVec2(r0.x + fw - listPad, r0.y + rowH), Col(P.stepHover), r);
-				DrawText(pl, F.medium, itemFont, ImVec2(r0.x + px(12.0f), r0.y + px(8.0f)), selected || rowHovered ? P.textBright : P.text, items[i]);
-				if (selected)
-					DrawIcon(pl, Icon::Check, ImVec2(r0.x + fw - px(16.0f), r0.y + rowH * 0.5f), 11.0f, Col(P.textBright), 1.6f);
-				if (ImGui::IsItemClicked())
+				const float middle = (least + most) * 0.5f;
+				const Block tighter = Fill(type, face, text, end, middle);
+				if (tighter.lines.size() > block.lines.size())
+					least = middle;
+				else
 				{
-					if (i != current)
-					{
-						*index = i;
-						changed = true;
-					}
-					ImGui::CloseCurrentPopup();
+					most = middle;
+					if (tighter.lines.size() == block.lines.size())
+						block = tighter;
 				}
 			}
-			ImGui::SetCursorScreenPos(ImVec2(w0.x, w0.y + listPad + rowH * count));
-			ImGui::Dummy(ImVec2(fw, listPad));
-			ImGui::EndPopup();
 		}
-		ImGui::PopStyleColor(2);
-		ImGui::PopStyleVar(4);
-		ImGui::PopID();
-
-		ImGui::SetCursorScreenPos(p);
-		ImGui::Dummy(ImVec2(w, h));
-		dl->AddRectFilled(ImVec2(p.x, p.y + h - 1.0f), ImVec2(p.x + w, p.y + h), Col(P.rowRule));
-		return changed;
+		return block;
 	}
 
-	bool Slider(const char* id, double* value, double minValue, double maxValue, float designWidth)
+	std::string Shorten(const Type& type, const char* text, float width)
 	{
-		const float w = px(designWidth);
-		const float h = px(20.0f);
-		const float knob = px(14.0f);
-
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton(id, ImVec2(w, h));
-		bool hovered = HoverHand();
-		bool changed = false;
-		if (ImGui::IsItemActive())
+		text = loc::tr(text);
+		const char* end = text + std::strlen(text);
+		const Face face = FaceOf(type);
+		if (Measure(type, face, text, end) <= width)
+			return text;
+		const char* dots = "...";
+		float used = Measure(type, face, dots, dots + 3);
+		const char* p = text;
+		while (p < end)
 		{
-			float mx = ImGui::GetIO().MousePos.x;
-			double t = (mx - p.x) / w;
-			t = std::min(1.0, std::max(0.0, t));
-			double v = minValue + t * (maxValue - minValue);
-			if (v != *value)
-			{
-				*value = v;
-				changed = true;
-			}
+			unsigned int c = 0;
+			const char* next = Next(p, end, c);
+			used += Measure(type, face, p, next);
+			if (used > width)
+				break;
+			p = next;
 		}
-
-		double frac = (maxValue > minValue) ? (*value - minValue) / (maxValue - minValue) : 0.0;
-		frac = std::min(1.0, std::max(0.0, frac));
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		float cy = p.y + h * 0.5f;
-		float th = px(4.0f);
-		dl->AddRectFilled(ImVec2(p.x, cy - th * 0.5f), ImVec2(p.x + w, cy + th * 0.5f), Col(P.borderStrong), th * 0.5f);
-		float kx = p.x + (float)frac * w;
-		dl->AddRectFilled(ImVec2(p.x, cy - th * 0.5f), ImVec2(kx, cy + th * 0.5f), Col(P.accent), th * 0.5f);
-		dl->AddCircleFilled(ImVec2(kx, cy), knob * 0.5f, Col(hovered || ImGui::IsItemActive() ? 0xffffff : P.knob));
-		return changed;
+		return std::string(text, p) + dots;
 	}
 
-	bool Stepper(const char* id, double* value, double step, int decimals, float designWidth, bool enabled)
+	void Put(ImDrawList* dl, const Type& type, ImVec2 pos, unsigned rgb, const char* text)
 	{
-		const float btnW = px(28.0f), btnH = px(34.0f), gap = px(5.0f);
-		const float boxW = px(designWidth) - 2.0f * (btnW + gap);
-		bool changed = false;
+		text = loc::tr(text);
+		PutLine(dl, type, FaceOf(type), pos.x, pos.y, Col(rgb), text, text + std::strlen(text));
+	}
 
-		ImGui::PushID(id);
-		ImDrawList* dl = ImGui::GetWindowDrawList();
+	void Put(ImDrawList* dl, const Type& type, ImVec2 pos, unsigned rgb, const Block& block)
+	{
+		const Face face = FaceOf(type);
+		const ImU32 col = Col(rgb);
+		for (const std::string& line : block.lines)
+		{
+			PutLine(dl, type, face, pos.x, pos.y, col, line.data(), line.data() + line.size());
+			pos.y += type.line;
+		}
+	}
 
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton("value", ImVec2(boxW, btnH));
-		dl->AddRectFilled(p, ImVec2(p.x + boxW, p.y + btnH), Col(P.inputBg), px(4.0f));
-		dl->AddRect(p, ImVec2(p.x + boxW, p.y + btnH), Col(P.borderStrong, enabled ? 1.0f : 0.5f), px(4.0f));
-		char buf[64];
-		std::snprintf(buf, sizeof buf, "%.*f", decimals, *value);
-		ImVec2 ts = TextSize(F.mono, 13.0f, buf);
-		dl->AddText(F.mono, px(13.0f), ImVec2(p.x + px(10.0f), p.y + (btnH - ts.y) * 0.5f), Col(enabled ? P.textStrong : P.textDisabled), buf);
+	void PutCentered(ImDrawList* dl, const Type& type, ImVec2 top, unsigned rgb, const Block& block)
+	{
+		const Face face = FaceOf(type);
+		const ImU32 col = Col(rgb);
+		for (const std::string& line : block.lines)
+		{
+			const char* end = line.data() + line.size();
+			PutLine(dl, type, face, top.x - Measure(type, face, line.data(), end) * 0.5f, top.y, col, line.data(), end);
+			top.y += type.line;
+		}
+	}
 
+	Affine Affine::moved(float mx, float my) const
+	{
+		Affine r = *this;
+		r.x = a * mx + c * my + x;
+		r.y = b * mx + d * my + y;
+		return r;
+	}
+
+	Affine Affine::scaled(float sx, float sy) const
+	{
+		return { a * sx, b * sx, c * sy, d * sy, x, y };
+	}
+
+	Affine Affine::turned(float radians) const
+	{
+		const float s = std::sin(radians), k = std::cos(radians);
+		return { a * k + c * s, b * k + d * s, c * k - a * s, d * k - b * s, x, y };
+	}
+
+	void Box(ImDrawList* dl, ImVec2 a, ImVec2 b, unsigned fill, unsigned border, float radius, float fillAlpha)
+	{
+		a = ImVec2(Snap(a.x), Snap(a.y));
+		b = ImVec2(Snap(b.x), Snap(b.y));
+		if (fill != None)
+			dl->AddRectFilled(a, b, Col(fill, fillAlpha), radius);
+		if (border == None)
+			return;
+		const float t = Hair(), in = (t - 1.0f) * 0.5f;
+		dl->AddRect(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), Col(border), radius, 0, t);
+	}
+
+	void GradientBox(ImDrawList* dl, ImVec2 a, ImVec2 b, float radius, float degrees, std::initializer_list<Stop> stops)
+	{
+		struct Corner { ImVec2 p; float t; };
+		std::vector<Corner> shape;
+		for (const ImVec2& p : Rounded(dl, a, b, radius))
+			shape.push_back({ p, Along(p, a, b, degrees) });
+
+		auto cut = [](const std::vector<Corner>& in, float at, float side)
+		{
+			std::vector<Corner> out;
+			for (size_t i = 0; i < in.size(); i++)
+			{
+				const Corner& p = in[i];
+				const Corner& q = in[(i + 1) % in.size()];
+				const float dp = (p.t - at) * side, dq = (q.t - at) * side;
+				if (dp >= 0.0f)
+					out.push_back(p);
+				if ((dp > 0.0f && dq < 0.0f) || (dp < 0.0f && dq > 0.0f))
+				{
+					const float k = dp / (dp - dq);
+					out.push_back({ ImVec2(p.p.x + (q.p.x - p.p.x) * k, p.p.y + (q.p.y - p.p.y) * k), at });
+				}
+			}
+			return out;
+		};
+
+		const ImVec2 uv = dl->_Data->TexUvWhitePixel;
+		for (size_t band = 0; band <= stops.size(); band++)
+		{
+			std::vector<Corner> part = shape;
+			if (band > 0)
+				part = cut(part, stops.begin()[band - 1].at, 1.0f);
+			if (band < stops.size())
+				part = cut(part, stops.begin()[band].at, -1.0f);
+			const int n = static_cast<int>(part.size());
+			if (n < 3)
+				continue;
+			dl->PrimReserve((n - 2) * 3, n);
+			const ImDrawIdx first = static_cast<ImDrawIdx>(dl->_VtxCurrentIdx);
+			for (int i = 2; i < n; i++)
+			{
+				dl->PrimWriteIdx(first);
+				dl->PrimWriteIdx(static_cast<ImDrawIdx>(first + i - 1));
+				dl->PrimWriteIdx(static_cast<ImDrawIdx>(first + i));
+			}
+			for (const Corner& corner : part)
+				dl->PrimWriteVtx(corner.p, uv, Col(At(stops.begin(), stops.size(), corner.t)));
+		}
+	}
+
+	void Stroke(ImDrawList* dl, const std::vector<ImVec2>& line, ImU32 col, float width, bool closed, bool round)
+	{
+		if (line.size() < 2)
+			return;
+		dl->AddPolyline(line.data(), static_cast<int>(line.size()), col, closed ? ImDrawFlags_Closed : 0, width);
+		if (closed || !round)
+			return;
+		dl->AddCircleFilled(line.front(), width * 0.5f, col);
+		dl->AddCircleFilled(line.back(), width * 0.5f, col);
+	}
+
+	void Path(ImDrawList* dl, const char* spec, const Affine& at, ImU32 fill, ImU32 stroke, float width)
+	{
+		for (Figure& figure : Trace(spec))
+		{
+			for (ImVec2& p : figure.points)
+				p = at(p);
+			const ImVec2 first = figure.points.front(), last = figure.points.back();
+			if (figure.closed && std::fabs(first.x - last.x) + std::fabs(first.y - last.y) < 0.01f)
+				figure.points.pop_back();
+			if (fill & IM_COL32_A_MASK)
+				dl->AddConcavePolyFilled(figure.points.data(), static_cast<int>(figure.points.size()), fill);
+			if (stroke & IM_COL32_A_MASK)
+				Stroke(dl, figure.points, stroke, width, figure.closed);
+		}
+	}
+
+	void Logo(ImDrawList* dl, ImVec2 pos, float width)
+	{
+		static const Stop brand[3] = { { 0.0f, 0xff979d }, { 0.5f, 0xc186c4 }, { 1.0f, 0x7947ec } };
+		const float scale = width / 88.0f;
+		const Affine at = Affine().moved(pos.x, pos.y).scaled(scale, scale).moved(-10.0f, -29.0f);
+		const int first = dl->VtxBuffer.Size;
+		const ImU32 col = Col(P.white);
+
+		Path(dl, "M54 33H42C24 33 14 43.5 14 57C14 68 21.7 75 32 75C42 75 46 65 54 65S66 75 76 75C86.3 75 94 68 94 57C94 43.5 84 33 66 33Z", at, 0, col, 5.6f * scale);
+		Path(dl, "M26.5 52 37.5 43.4M26 62.7 48 45.4", at, 0, col, 5.1f * scale);
 		for (int i = 0; i < 2; i++)
 		{
-			ImGui::SameLine(0.0f, gap);
-			ImVec2 b = ImGui::GetCursorScreenPos();
-			ImGui::InvisibleButton(i == 0 ? "dec" : "inc", ImVec2(btnW, btnH));
-			bool hovered = enabled && HoverHand();
-			if (enabled && ImGui::IsItemClicked())
+			const Affine half = i == 0 ? at : at.moved(75.0f, 54.0f).turned(Pi).moved(-75.0f, -54.0f);
+			std::vector<ImVec2> arc;
+			for (int k = 0; k <= 16; k++)
 			{
-				*value += (i == 0 ? -step : step);
-				changed = true;
+				const float angle = (-22.65f - 108.55f * static_cast<float>(k) / 16.0f) * Pi / 180.0f;
+				arc.push_back(half(ImVec2(74.956f + 9.8f * std::cos(angle), 53.974f + 9.8f * std::sin(angle))));
 			}
-			dl->AddRectFilled(b, ImVec2(b.x + btnW, b.y + btnH), Col(hovered ? P.stepHover : P.button, enabled ? 1.0f : 0.5f), px(4.0f));
-			dl->AddRect(b, ImVec2(b.x + btnW, b.y + btnH), Col(P.borderButton, enabled ? 1.0f : 0.5f), px(4.0f));
-			DrawIcon(dl, i == 0 ? Icon::Minus : Icon::Plus, ImVec2(b.x + btnW * 0.5f, b.y + btnH * 0.5f), 11.0f, Col(hovered ? 0xffffff : (enabled ? P.textButton : P.textDisabled), enabled ? 1.0f : 0.6f), 1.4f);
+			Stroke(dl, arc, col, 4.3f * scale);
+			Path(dl, "M65.1 41.6Q65.1 40.3 66.1 41.1L75 50Q75.8 51 74.4 51H66.7Q65.1 51 65.1 49.4Z", half, col, 0, 0.0f);
 		}
 
-		ImGui::PopID();
-		return changed;
+		const ImVec2 from = at(ImVec2(20.0f, 76.0f)), to = at(ImVec2(88.0f, 31.0f));
+		const ImVec2 dir(to.x - from.x, to.y - from.y);
+		const float length = dir.x * dir.x + dir.y * dir.y;
+		for (int i = first; i < dl->VtxBuffer.Size; i++)
+		{
+			ImDrawVert& v = dl->VtxBuffer[i];
+			const float t = ((v.pos.x - from.x) * dir.x + (v.pos.y - from.y) * dir.y) / length;
+			v.col = (v.col & IM_COL32_A_MASK) | (Col(At(brand, 3, t)) & ~IM_COL32_A_MASK);
+		}
 	}
 
-	bool Pill(const char* label, bool active, ImFont* font, float fontSize)
+	void Chevron(ImDrawList* dl, ImVec2 c, ImU32 col, bool up)
 	{
-		if (!font) font = F.mono;
-		ImVec2 text = TextSize(font, fontSize, label);
-		ImVec2 size(text.x + 2.0f * px(10.0f), text.y + 2.0f * px(5.0f));
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::InvisibleButton(label, size);
-		bool hovered = HoverHand();
-		bool clicked = ImGui::IsItemClicked();
-
-		ImDrawList* dl = ImGui::GetWindowDrawList();
-		float r = px(4.0f);
-		dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), Col(active ? P.accent : (hovered ? P.buttonHover : P.button)), r);
-		dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), Col(active ? P.accent : P.borderButton), r);
-		DrawText(dl, font, fontSize, ImVec2(p.x + px(10.0f), p.y + px(5.0f)), active ? P.textOnAccent : P.textMuted, label);
-		return clicked;
+		const float s = px(4.6f), k = up ? -1.0f : 1.0f;
+		const ImVec2 line[3] = { ImVec2(c.x - s, c.y - s * 0.5f * k), ImVec2(c.x, c.y + s * 0.5f * k), ImVec2(c.x + s, c.y - s * 0.5f * k) };
+		dl->AddPolyline(line, 3, col, 0, std::max(1.0f, px(1.1f)));
 	}
 
-	void HLine(float designWidth, unsigned rgb)
+	void Contours(ImDrawList* dl, ImVec2 a, ImVec2 b, float radius)
 	{
-		ImVec2 p = ImGui::GetCursorScreenPos();
-		ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + px(designWidth), p.y + 1.0f), Col(rgb ? rgb : P.border));
-		ImGui::Dummy(ImVec2(px(designWidth), 1.0f));
-	}
+		const float w = b.x - a.x, h = b.y - a.y;
+		const float halfW = 0.46f * w, halfH = 0.725f * h;
+		const Affine middle = Affine().moved(a.x + 0.91f * w, a.y + 0.605f * h);
+		const float border = std::max(1.0f, std::floor(px(1.4f)));
 
-	void VSpace(float designPx)
-	{
-		ImGui::Dummy(ImVec2(0.0f, px(designPx)));
-	}
+		auto inside = [&](ImVec2 p)
+		{
+			const float dx = std::max(std::max(a.x + radius - p.x, p.x - (b.x - radius)), 0.0f);
+			const float dy = std::max(std::max(a.y + radius - p.y, p.y - (b.y - radius)), 0.0f);
+			return p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y && dx * dx + dy * dy <= radius * radius;
+		};
 
-	void SectionHeader(const char* label, float designWidth)
-	{
-		Text(F.semibold, 12.5f, P.textMuted, label);
-		VSpace(9.0f);
-		HLine(designWidth);
-		VSpace(10.0f);
+		const float shrink = 1.0f / 1.04f;
+		const float corners[4] = { 0.49f * shrink, 0.51f * shrink, 0.45f * shrink, 0.55f * shrink };
+		std::vector<ImVec2> outline;
+		for (int corner = 0; corner < 4; corner++)
+		{
+			const float rx = corners[corner] * 2.0f * halfW, ry = corners[corner] * 2.0f * halfH;
+			const float cx = corner == 0 || corner == 3 ? -halfW + rx : halfW - rx;
+			const float cy = corner < 2 ? -halfH + ry : halfH - ry;
+			for (int k = 0; k <= 32; k++)
+			{
+				const float angle = Pi + (static_cast<float>(corner) + static_cast<float>(k) / 32.0f) * Pi * 0.5f;
+				outline.emplace_back(cx + rx * std::cos(angle), cy + ry * std::sin(angle));
+			}
+		}
+
+		for (int n = 0; n < 23; n++)
+		{
+			const float k = static_cast<float>(n), scale = 1.0f - k * 0.026f;
+			const Affine at = middle.turned((k * 3.0f - 45.0f) * Pi / 180.0f).moved(k * 0.016f * 2.0f * halfW, 0.0f).scaled(scale, scale);
+			const float width = border * scale;
+			const unsigned tone = Mix(0xaa89fa, 0xffa19d, k * 0.04f);
+			const float strength = 0.66f * std::min(1.0f, width);
+			const int first = dl->VtxBuffer.Size;
+
+			std::vector<ImVec2> run;
+			auto flush = [&]
+			{
+				Stroke(dl, run, Col(tone), std::max(1.0f, width), false, false);
+				run.clear();
+			};
+			ImVec2 previous = at(outline.back());
+			bool was = inside(previous);
+			for (const ImVec2& corner : outline)
+			{
+				const ImVec2 p = at(corner);
+				const bool is = inside(p);
+				if (is != was)
+				{
+					ImVec2 in = is ? p : previous, out = is ? previous : p;
+					for (int i = 0; i < 8; i++)
+					{
+						const ImVec2 half((in.x + out.x) * 0.5f, (in.y + out.y) * 0.5f);
+						(inside(half) ? in : out) = half;
+					}
+					run.push_back(in);
+				}
+				if (is)
+					run.push_back(p);
+				else if (!run.empty())
+					flush();
+				previous = p;
+				was = is;
+			}
+			if (!run.empty())
+				flush();
+
+			for (int i = first; i < dl->VtxBuffer.Size; i++)
+			{
+				ImDrawVert& v = dl->VtxBuffer[i];
+				const float t = Along(v.pos, a, b, 100.0f);
+				const float mask = t < 0.46f ? Clamp((t - 0.11f) / 0.35f, 0.0f, 1.0f) * 0.133f : 0.133f + Clamp((t - 0.46f) / 0.44f, 0.0f, 1.0f) * 0.867f;
+				const float alpha = static_cast<float>(v.col >> IM_COL32_A_SHIFT & 0xff) * strength * mask;
+				v.col = (v.col & ~IM_COL32_A_MASK) | static_cast<ImU32>(alpha + 0.5f) << IM_COL32_A_SHIFT;
+			}
+		}
 	}
 }

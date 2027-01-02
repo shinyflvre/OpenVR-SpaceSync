@@ -45,6 +45,7 @@ add_executable(SpaceSync
     "src/overlay/IPCClient.cpp"
     "src/overlay/UserInterface.cpp"
     "src/overlay/Theme.cpp"
+    "src/overlay/Widgets.cpp"
     "src/overlay/TrackingPreview.cpp"
     "src/overlay/Lighthouse.cpp"
     "src/overlay/Localization.cpp"

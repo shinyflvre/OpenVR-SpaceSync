@@ -397,8 +397,8 @@ static uint64_t g_tracking_lost_time = 0;
 #define APP_NAME    "SpaceSync"
 #define NOTIFY_KEY  "Shinyflvres.SpaceSyncNotifier"
 
-#define WIN_WIDTH   1080
-#define WIN_HEIGHT  700
+#define WIN_WIDTH   1280
+#define WIN_HEIGHT  800
 
 static auto HandleCommandLine(int argc, char** argv) -> void;
 

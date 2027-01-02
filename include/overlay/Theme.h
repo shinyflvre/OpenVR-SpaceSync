@@ -5,119 +5,157 @@
 
 #include <imgui.h>
 
+#include <initializer_list>
+#include <string>
+#include <vector>
+
 namespace ui
 {
 	struct Palette
 	{
-		unsigned pageBg       = 0x1a1e29;
-		unsigned card         = 0x17171a;
-		unsigned cardActive   = 0x212125;
-		unsigned titleBar     = 0x111113;
-		unsigned border       = 0x232326;
-		unsigned borderStrong = 0x2c2c31;
-		unsigned borderButton = 0x34343a;
-		unsigned inputBg      = 0x0e0e10;
-		unsigned button       = 0x242428;
-		unsigned buttonHover  = 0x2c2c31;
-		unsigned stepHover    = 0x323238;
-		unsigned accent       = 0xe4e4e8;
-		unsigned accentHover  = 0xffffff;
-		unsigned textOnAccent = 0x16161a;
-		unsigned textBright   = 0xf4f4f6;
-		unsigned textStrong   = 0xe8e8eb;
-		unsigned text         = 0xd7d7db;
-		unsigned textTitle    = 0xcdcdd2;
-		unsigned textButton   = 0xa9a9b0;
-		unsigned textMuted    = 0x8f8f97;
-		unsigned textDim      = 0x78787f;
-		unsigned textIcon     = 0x7f7f87;
-		unsigned textFooter   = 0x606068;
-		unsigned textDisabled = 0x6b6b73;
-		unsigned green        = 0xb587ff;
-		unsigned link         = 0xc9c9cf;
-		unsigned linkHover    = 0xffffff;
-		unsigned danger       = 0xb23b3b;
-		unsigned dangerHover  = 0xc04343;
-		unsigned dangerBorder = 0x4b3236;
-		unsigned yellow       = 0xffa387;
-		unsigned knob         = 0xffffff;
-		unsigned checkBorder  = 0x44444b;
-		unsigned rowRule      = 0x1e1e21;
-		unsigned overlay      = 0x0c0e11;
-		unsigned ring[5]      = { 0xffa19d, 0xf5bcd6, 0xe8c9f5, 0xc4b0f7, 0x9480f0 };
-		float ringStops[5]    = { 0.0f, 0.30f, 0.52f, 0.72f, 1.0f };
+		unsigned page          = 0x111113;
+		unsigned tile          = 0x1c1c21;
+		unsigned tileHover     = 0x222228;
+		unsigned edge          = 0x34343a;
+		unsigned line          = 0x2c2c31;
+		unsigned tabLine       = 0x33333a;
+		unsigned card          = 0x1b1b20;
+		unsigned cardEdge      = 0x38383f;
+		unsigned cardLine      = 0x393940;
+		unsigned heroEdge      = 0x463b54;
+		unsigned heroText      = 0xd2c7df;
+		unsigned ink           = 0xf4f4f6;
+		unsigned white         = 0xffffff;
+		unsigned mute          = 0xaaaab1;
+		unsigned dim           = 0x91919b;
+		unsigned violet        = 0xc3a6ff;
+		unsigned warn          = 0xffa387;
+		unsigned bad           = 0xee8a86;
+		unsigned button        = 0x27272e;
+		unsigned buttonEdge    = 0x393941;
+		unsigned buttonHover   = 0x303037;
+		unsigned picker        = 0x19191d;
+		unsigned primary       = 0xd1baff;
+		unsigned primaryHover  = 0xe2d4ff;
+		unsigned primaryText   = 0x21172f;
+		unsigned single        = 0xccb5ff;
+		unsigned singleHover   = 0xddceff;
+		unsigned singleText    = 0x20182e;
+		unsigned danger        = 0xa13b46;
+		unsigned dangerHover   = 0xb4444f;
+		unsigned chips         = 0x101012;
+		unsigned field         = 0x101014;
+		unsigned radio         = 0x737381;
+		unsigned toggle        = 0x505059;
+		unsigned knob          = 0xeeeef3;
+		unsigned knobOn        = 0x292333;
+		unsigned method        = 0x282331;
+		unsigned methodEdge    = 0x967cbf;
+		unsigned plot          = 0x1c1923;
+		unsigned plotRaw       = 0x93919f;
+		unsigned plotSmooth    = 0xc4a4fd;
+		unsigned viewport      = 0x0e0e10;
+		unsigned modal         = 0x1a1a1f;
+		unsigned modalEdge     = 0x403d49;
+		unsigned backdrop      = 0x050508;
+		unsigned candidate     = 0xc9afff;
+		unsigned still         = 0x696773;
+		unsigned track         = 0x3b3b3b;
+		unsigned trackEdge     = 0x858585;
+		unsigned scroll        = 0x484850;
+		unsigned dotGood       = 0xb587ff;
+		unsigned dotBad        = 0xb23b3b;
+		unsigned dotIdle       = 0x8f8f97;
 	};
 
 	struct Fonts
 	{
-		ImFont* regular = nullptr;
 		ImFont* medium = nullptr;
 		ImFont* semibold = nullptr;
 		ImFont* bold = nullptr;
 		ImFont* mono = nullptr;
-		ImFont* monoMedium = nullptr;
 	};
 
 	extern Palette P;
 	extern Fonts F;
 
+	constexpr unsigned None = 0xff000000;
+
 	void Init(float displayScale, bool srgbFramebuffer);
-
-	void SetDisplayScale(float scale);
 	void SetContentScale(float scale);
-	float DisplayScale();
-	float ContentScale();
+	void SetView(ImVec2 size);
+
 	float S();
-	float px(float designPx);
+	float px(float css);
+	float rem(float amount);
+	float vw(float percent, float least, float most);
+	float vh(float percent, float least, float most);
+	float cq(float percent, float least, float most);
+	float Container();
+	float Gutter();
+	float Space();
+	float Radius();
+	float Hair();
+	float Snap(float v);
 
-	ImU32 Col(unsigned rgb, float alpha = 1.0f);
 	ImVec4 ColV(unsigned rgb, float alpha = 1.0f);
+	ImU32 Col(unsigned rgb, float alpha = 1.0f);
+	unsigned Mix(unsigned a, unsigned b, float t);
+	void PushOpacity(float opacity);
+	void PopOpacity();
 
-	float FontPx(float designSize);
-	void PushFont(ImFont* font, float designSize);
-	void PopFont();
-	ImVec2 TextSize(ImFont* font, float designSize, const char* text, float wrapDesignWidth = 0.0f);
-	void Text(ImFont* font, float designSize, unsigned rgb, const char* text);
-	void TextWrapped(ImFont* font, float designSize, unsigned rgb, float wrapDesignWidth, const char* text);
-	void DrawText(ImDrawList* dl, ImFont* font, float designSize, ImVec2 pos, unsigned rgb, const char* text);
-	void DrawTextCentered(ImDrawList* dl, ImFont* font, float designSize, ImVec2 center, unsigned rgb, const char* text);
-
-	enum class Icon { Check, Ring, Dot, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Cross, Minus, Plus, Square };
-	void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float designSize, ImU32 col, float designThickness = 1.6f);
-	void DrawGradientRing(ImDrawList* dl, ImVec2 center, float outerRadius, float thickness);
-
-	bool TabItem(const char* label, bool active);
-
-	enum class ButtonKind { Secondary, Primary, Danger, Ghost };
-	struct ButtonOpts
+	struct Type
 	{
-		ButtonKind kind = ButtonKind::Secondary;
-		float padX = 18.0f, padY = 9.0f;
-		float minWidth = 0.0f;
-		float width = 0.0f;
-		float fontSize = 13.0f;
-		ImFont* font = nullptr;
-		bool enabled = true;
-		unsigned hoverBorder = 0;
+		ImFont* font;
+		float em;
+		float spacing;
+		float line;
 	};
-	bool Button(const char* label, const ButtonOpts& opts = {});
-	bool Link(const char* label, float fontSize = 13.0f);
 
-	bool Checkbox(const char* label, bool* value, float rowPadY = 0.0f);
-	bool Radio(const char* label, bool active);
+	struct Block
+	{
+		std::vector<std::string> lines;
+		float width = 0.0f;
+		float height = 0.0f;
+	};
 
-	bool CheckboxRow(const char* label, const char* hint, bool* value, float designWidth, bool enabled = true);
-	bool RadioRow(const char* label, const char* hint, bool active, float designWidth);
-	bool DropdownRow(const char* label, const char* hint, int* index, const char* const* items, int count, float designWidth);
-	void Hint(const char* text, float designWidth);
+	Type Sized(ImFont* font, float em, float spacing = 0.0f, float line = 1.5f);
+	Type Text(ImFont* font, float amount, float spacing = 0.0f, float line = 1.5f);
+	Type Body();
+	Type Strong();
+	Type Small();
+	Type Heading();
+	Type Mono(float amount);
 
-	bool Slider(const char* id, double* value, double minValue, double maxValue, float designWidth);
-	bool Stepper(const char* id, double* value, double step, int decimals, float designWidth, bool enabled = true);
-	bool Pill(const char* label, bool active, ImFont* font = nullptr, float fontSize = 12.0f);
+	float ImGuiSize(const Type& type);
+	float Width(const Type& type, const char* text);
+	Block Wrap(const Type& type, const char* text, float width, bool balance = false);
+	std::string Shorten(const Type& type, const char* text, float width);
+	void Put(ImDrawList* dl, const Type& type, ImVec2 pos, unsigned rgb, const char* text);
+	void Put(ImDrawList* dl, const Type& type, ImVec2 pos, unsigned rgb, const Block& block);
+	void PutCentered(ImDrawList* dl, const Type& type, ImVec2 top, unsigned rgb, const Block& block);
 
-	void SectionHeader(const char* label, float designWidth);
-	void HLine(float designWidth, unsigned rgb = 0);
-	void VSpace(float designPx);
+	struct Stop
+	{
+		float at;
+		unsigned rgb;
+	};
 
-	bool HoverHand();
+	struct Affine
+	{
+		float a = 1.0f, b = 0.0f, c = 0.0f, d = 1.0f, x = 0.0f, y = 0.0f;
+
+		ImVec2 operator()(ImVec2 p) const { return ImVec2(a * p.x + c * p.y + x, b * p.x + d * p.y + y); }
+		Affine moved(float mx, float my) const;
+		Affine scaled(float sx, float sy) const;
+		Affine turned(float radians) const;
+	};
+
+	void Box(ImDrawList* dl, ImVec2 a, ImVec2 b, unsigned fill, unsigned border, float radius, float fillAlpha = 1.0f);
+	void GradientBox(ImDrawList* dl, ImVec2 a, ImVec2 b, float radius, float degrees, std::initializer_list<Stop> stops);
+	void Stroke(ImDrawList* dl, const std::vector<ImVec2>& line, ImU32 col, float width, bool closed = false, bool round = true);
+	void Path(ImDrawList* dl, const char* spec, const Affine& at, ImU32 fill, ImU32 stroke, float width);
+	void Logo(ImDrawList* dl, ImVec2 pos, float width);
+	void Chevron(ImDrawList* dl, ImVec2 center, ImU32 col, bool up = false);
+	void Contours(ImDrawList* dl, ImVec2 a, ImVec2 b, float radius);
 }
