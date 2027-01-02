@@ -3,52 +3,70 @@
 
 #pragma once
 
-#include <array>
-#include <cstdint>
 #include <string>
 #include <vector>
 
-// installs the module on a Quest Pro over adb and swaps the keys, so no code has to be confirmed
 namespace setup
 {
-	using Key = std::array<uint8_t, 32>;
-
-	enum class Step
+	enum class Found
 	{
-		Idle,
-		Searching,
-		DownloadingAdb,
-		Authorize,
-		AllowRoot,
-		Installing,
-		Pairing,
-		ReadingLog,
-
-		Paired,
-		LogSaved,
-
+		Unknown,
 		NoAdb,
-		NoHeadset,
-		NoRoot,
-		NoModule,
-		InstallFailed,
-		StartFailed,
-		LogFailed,
+		Nothing,
+		DebuggingOff,
+		NotSupported,
+		NotAllowed,
+		Headsets,
+	};
+
+	enum class Doing
+	{
+		Nothing,
+		LoadingAdb,
+		Installing,
+		Opening,
+		Pairing,
+	};
+
+	enum class Problem
+	{
+		None,
+		NoAdb,
+		NoApp,
+		NotInstalled,
+		NotPaired,
+	};
+
+	enum class App
+	{
+		Missing,
+		Different,
+		Current,
+	};
+
+	struct Headset
+	{
+		std::string serial, id;
+		const char* name = "";
+		App app = App::Missing;
+		bool root = false;
 	};
 
 	struct Status
 	{
-		Step step = Step::Idle;
-		bool busy = false;
+		Found found = Found::Unknown;
+		Doing doing = Doing::Nothing;
+		Problem problem = Problem::None;
 		std::string detail;
-		// headsets and phones that offer adb in the network, but are not connected
-		std::vector<std::string> nearby;
+		std::string target;
+		std::string pairingAddress;
+		std::vector<Headset> headsets;
 	};
 
-	// address is only needed for one of the nearby devices
-	void Start(const Key& computer, const std::string& address = "");
-	void SaveLog();
+	void Look(int seconds);
+	void LoadAdb();
+	void Install(const std::string& serial);
+	void Open(const std::string& serial);
+	void Pair(const std::string& address, const std::string& code);
 	Status Now();
-	// true once after the keys were swapped
-	bool TakeHeadset(Key& headset);
 }

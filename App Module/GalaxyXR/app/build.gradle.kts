@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,6 +8,11 @@ plugins {
 
 val sample = providers.gradleProperty("sampleState").orElse("").get()
 require(sample.matches(Regex("[a-z_]{0,48}")))
+
+val release = Regex("VERSION=(\\d+)\\.(\\d+)\\.(\\d+)([^\"]*)\"").find(rootDir.resolve("../../build.bat").readText())!!.groupValues
+val signing = rootDir.resolve("signing.properties").takeIf { it.exists() }?.let { file ->
+    Properties().apply { file.inputStream().use { load(it) } }
+}
 
 android {
     namespace = "app.spacesync.headset"
@@ -19,12 +26,23 @@ android {
         applicationId = "app.spacesync.headset"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = release[1].toInt() * 10000 + release[2].toInt() * 100 + release[3].toInt()
+        versionName = release.drop(1).take(3).joinToString(".") + release[4]
         buildConfigField("String", "SAMPLE_STATE", "\"\"")
+    }
+    signingConfigs {
+        signing?.let {
+            create("release") {
+                storeFile = rootDir.resolve(it.getProperty("storeFile"))
+                storePassword = it.getProperty("storePassword")
+                keyAlias = it.getProperty("keyAlias")
+                keyPassword = it.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName(if (signing == null) "debug" else "release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

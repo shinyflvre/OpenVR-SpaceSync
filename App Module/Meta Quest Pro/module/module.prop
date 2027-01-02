@@ -1,6 +1,0 @@
-id=spacesync
-name=SpaceSync
-version=v0.2.0
-versionCode=200
-author=Shinyflvres
-description=Reads the tracking cameras of the Quest Pro while SpaceSync on your PC asks for it and sends the positions of the base station lights. No system file is changed.

@@ -26,26 +26,69 @@ Both modes share the same calibration. Switching is one checkbox and does not re
 
 **Light Sync Driven** works like Follow SLAM HMD, but without a tracker on your head. The headset's own tracking cameras see the light of your base stations, and SpaceSync works out the alignment from that. There is nothing to calibrate: put the headset on, look around the room and wait until the circle says Aligned.
 
-What you need:
+### What you need
 
-* One of these headsets. Want to add yours? See [LightSyncReadme.md](LightSyncReadme.md).
-  * A Pimax Dream Air with SLAM tracking, on Windows. No app and no pairing, just pick **Light Sync Driven**. The Dream Air SE should work the same way, but nobody has tested it yet.
-  * A rooted Galaxy XR with KernelSU and the SpaceSync app on it. The app is in [App Module/GalaxyXR](App%20Module/GalaxyXR).
-  * A rooted Quest Pro with Magisk and the same app. It uses all four tracking cameras and shortens every third picture of them to 0.5 ms while Light Sync runs, more about that [here](App%20Module/Meta%20Quest%20Pro). New and not tested much yet.
+| Headset | Needs |
+| --- | --- |
+| Galaxy XR | Root with KernelSU and the SpaceSync app |
+| Quest Pro | Root with Magisk and the SpaceSync app |
+| Pimax Dream Air (SLAM) | Windows and Pimax Play. No root and no app |
+
+* SpaceSync does not root your headset. That has to be done already.
 
 * Base stations 2.0 or 1.0, SpaceSync finds out which ones you have. At least two of them should be in view of the headset now and then. 1.0 is new and only tested in a simulation and with a recording of three stations. If you have just two 1.0 stations, hold or wear a tracked device while it looks for them: they look the same to a camera, so it is the only way to tell which is which.
 
 * Galaxy XR and Quest Pro: PC and headset in the same network.
 
-How to set it up on a Galaxy XR or Quest Pro:
+* LHSync has to be off on the PC.
 
-1. Start SteamVR, open SpaceSync on the PC and pick **Light Sync Driven** in the settings.
+Want to add another headset? See [LightSyncReadme.md](LightSyncReadme.md).
 
-2. Open the SpaceSync app on the headset and press Start. Allow root access when KernelSU or Magisk asks for it. Magisk only waits ten seconds. If you missed it, switch SpaceSync on under Superuser in the Magisk app and press Start again.
+### Install on a Galaxy XR or Quest Pro
 
-3. Both sides show the same six digit code. Confirm it on the headset.
+The app for the headset comes with SpaceSync. You only need a USB cable once.
 
-From then on SpaceSync connects by itself whenever the app is running. While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off Light Sync** brings back the mode you used before.
+1. Install SpaceSync on the PC with `SpaceSync_Installer.exe`. Then start SteamVR and open SpaceSync.
+
+2. Turn on developer mode and USB debugging on the headset.
+   * Galaxy XR: tap the build number in the settings seven times. After that there are developer options with a switch for USB debugging.
+   * Quest Pro: turn on developer mode in the Meta Horizon app on your phone.
+
+3. Connect the headset to the PC with the cable. Put it on and allow USB debugging when it asks.
+
+4. Open **Settings** in SpaceSync on the PC and pick **Light Sync Driven**. Your headset shows up right below. Click **Install**. If you see **Find headset** instead, click that first. Then SpaceSync gets adb from Google, it needs that to talk to the headset.
+
+5. Put the headset on. Press **Start** in the SpaceSync app and allow root access when KernelSU or Magisk asks for it. Magisk only waits ten seconds. If you missed it, switch SpaceSync on under Superuser in the Magisk app and press Start again.
+
+6. Both sides show the same six digit code. Confirm it on the headset.
+
+That's it, you can unplug the cable. From then on SpaceSync connects by itself over the network.
+
+**Without a cable:** open Wireless debugging in the developer options of the headset and tap **Pair device with pairing code**. SpaceSync notices that and asks for the code. After that you can click **Install**. If nothing shows up, use the cable.
+
+**By hand:** the app is `headset\SpaceSync.apk` in the folder where SpaceSync is installed, usually `C:\Program Files\SpaceSync`. Install it with SideQuest or with `adb install -r SpaceSync.apk`.
+
+**Updates:** when you update SpaceSync on the PC and the app on the headset is a different one, you see **Update** in the same place. Connect the headset and click it. You don't have to pair again.
+
+The Quest Pro is new and not tested much yet. How SpaceSync reads its cameras is explained [here](App%20Module/Meta%20Quest%20Pro).
+
+### Install on a Pimax Dream Air (SLAM)
+
+1. Install SpaceSync on the PC with `SpaceSync_Installer.exe`.
+
+2. Open the Windows settings, go to **Privacy & security > Camera** and allow desktop apps to use the camera. The tracking cameras of the headset are connected to the PC like a webcam.
+
+3. Start Pimax Play and SteamVR, then open SpaceSync.
+
+4. Open **Settings** in SpaceSync and pick **Light Sync Driven**. There is nothing to install on the headset and nothing to pair.
+
+If you use Index controllers, leave the Pimax controllers off. Otherwise the Index controllers don't show up in SteamVR.
+
+The Pimax is new too and so far only tested with recordings of a Dream Air. The Dream Air SE should work the same way, but nobody has tried it yet.
+
+### Good to know
+
+While Light Sync is on, the other modes and Lock Base Stations are switched off. **Turn off** brings back the mode you used before.
 
 Camera images are never stored or sent. Only the positions and times of light spots leave the headset, encrypted, and only to a PC you paired.
 
@@ -136,6 +179,8 @@ build.bat clean      wipe the build folder first
 Set the version number in the `VERSION` line at the top of `build.bat`. It shows up in the app, in `spacesync_driver.log` and in the installer.
 
 The installer lands in `dev-resources\SpaceSync_Installer.exe`. Git submodules are pulled automatically if they are missing.
+
+`build.bat` also builds the app for the headset and puts it into the installer. What that needs is in [App Module/GalaxyXR](App%20Module/GalaxyXR). Without those tools you still get an installer, but it cannot install the app on a headset.
 
 ## Credits and license
 

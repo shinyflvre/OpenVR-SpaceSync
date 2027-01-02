@@ -47,11 +47,12 @@ internal class NativeStatusSource(context: Context) : StatusSource {
     private val timer = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var child: Child? = null
     @Volatile private var listener: ((String) -> Unit)? = null
-    @Volatile private var problem: String? = "starting"
+    private val paired = context.getSharedPreferences("spacesync", Context.MODE_PRIVATE).getBoolean("paired", false)
+    @Volatile private var problem: String? = if (paired) "starting" else "stopped"
 
     override fun start(onLine: (String) -> Unit) {
         listener = onLine
-        submit { launch(null) }
+        if (paired) submit { launch(null) }
         runCatching { timer.scheduleWithFixedDelay({ report() }, 500L, 1_000L, TimeUnit.MILLISECONDS) }
     }
 
@@ -145,7 +146,7 @@ internal class NativeStatusSource(context: Context) : StatusSource {
         }
         val current = problem ?: return
         val status = JSONObject().put("protocol", 1)
-        if (current == "starting") status.put("state", "starting")
+        if (current == "starting" || current == "stopped") status.put("state", current)
         else status.put("state", "error").put("reason", current)
         listener?.invoke(status.toString())
     }

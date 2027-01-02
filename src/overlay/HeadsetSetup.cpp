@@ -6,11 +6,11 @@
 #ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#include <cfgmgr32.h>
 #include <shlobj.h>
 #include <urlmon.h>
 #else
 #include "Folders.h"
-#include <SDL3/SDL_filesystem.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
@@ -26,6 +26,7 @@ extern char** environ;
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -43,22 +44,25 @@ namespace setup
 		const char* const AdbUrl = "https://dl.google.com/android/repository/platform-tools_r37.0.4-linux.zip";
 		const char* const AdbHash = "dc3b78d8707b2163a510bc6a4715315e7735df71282d5112544fceeb96ad9ec8";
 #endif
-		const char* const PushedZip = "/data/local/tmp/SpaceSync-QuestPro.zip";
+		const std::string Package = "app.spacesync.headset";
+		const std::string TestPackage = "app.spacesync.headset.test";
 		constexpr size_t MaxOutput = 4 << 20;
+
+		using Clock = std::chrono::steady_clock;
 
 		struct State
 		{
-			std::mutex mutex;
+			std::mutex mutex, turn;
 			Status status;
-			Key headset{};
-			bool fresh = false;
+			bool looking = false, looked = false;
+			Clock::time_point lastLook;
 		};
 		// never freed, the worker may still run while the app closes
 		State& state = *new State;
 
 		struct Stop
 		{
-			Step step;
+			Problem problem = Problem::None;
 			std::string detail;
 		};
 
@@ -72,14 +76,10 @@ namespace setup
 		struct Device
 		{
 			std::string serial, state;
-			bool questPro = false;
+			const char* name = nullptr;
+			bool otherQuest = false;
+			bool wireless = false;
 		};
-
-		void Show(Step step)
-		{
-			std::lock_guard<std::mutex> lock(state.mutex);
-			state.status.step = step;
-		}
 
 		std::string Trim(const std::string& s)
 		{
@@ -150,7 +150,7 @@ namespace setup
 			si.hStdInput = none;
 			si.hStdOutput = si.hStdError = writeEnd;
 			PROCESS_INFORMATION pi = {};
-			r.started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) != 0;
+			r.started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, program.parent_path().c_str(), &si, &pi) != 0;
 			CloseHandle(writeEnd);
 			if (none != INVALID_HANDLE_VALUE)
 				CloseHandle(none);
@@ -218,9 +218,8 @@ namespace setup
 				if (fs::exists(p, error))
 					return p;
 			if (!download || local.empty())
-				throw Stop{ Step::NoAdb };
+				return {};
 
-			Show(Step::DownloadingAdb);
 			fs::create_directories(folder, error);
 			const fs::path zip = folder / "platform-tools.zip";
 			const bool loaded = SUCCEEDED(URLDownloadToFileW(nullptr, AdbUrl, zip.c_str(), 0, nullptr));
@@ -232,14 +231,38 @@ namespace setup
 				Run(fs::path(system) / "tar.exe", { "-xf", Utf8(zip), "-C", Utf8(folder) }, 60);
 			}
 			fs::remove(zip, error);
-			if (!genuine || !fs::exists(own, error))
-				throw Stop{ Step::NoAdb };
-			Show(Step::Searching);
-			return own;
+			return genuine && fs::exists(own, error) ? own : fs::path();
+		}
+
+		bool PluggedIn()
+		{
+			ULONG size = 0;
+			const ULONG present = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+			if (CM_Get_Device_ID_List_SizeW(&size, L"USB", present) != CR_SUCCESS || !size)
+				return false;
+			std::vector<wchar_t> ids(size);
+			if (CM_Get_Device_ID_ListW(L"USB", ids.data(), size, present) != CR_SUCCESS)
+				return false;
+			for (wchar_t* id = ids.data(); *id; id += wcslen(id) + 1)
+			{
+				if (wcsstr(id, L"VID_2833&PID_018") || wcsstr(id, L"VID_2833&PID_50"))
+					return true;
+				if (!wcsstr(id, L"VID_04E8"))
+					continue;
+				DEVINST device = 0;
+				wchar_t text[128] = {};
+				ULONG bytes = sizeof text - sizeof *text;
+				if (CM_Locate_DevNodeW(&device, id, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS &&
+					CM_Get_DevNode_Registry_PropertyW(device, CM_DRP_DEVICEDESC, nullptr, text, &bytes, 0) == CR_SUCCESS && wcsstr(text, L"SM-I610"))
+					return true;
+			}
+			return false;
 		}
 
 #else
 		fs::path OwnFolder() { return folders::Program(); }
+
+		bool PluggedIn() { return false; }
 
 		Result Run(const fs::path& program, const std::vector<std::string>& arguments, int seconds)
 		{
@@ -343,6 +366,8 @@ namespace setup
 			return false;
 		}
 
+		std::string Sha256(const fs::path& file) { return Run("sha256sum", { file.string() }, 30).out.substr(0, 64); }
+
 		fs::path FindAdb(bool download)
 		{
 			std::error_code error;
@@ -355,23 +380,19 @@ namespace setup
 				if (Run(p, { "version" }, 10).code == 0)
 					return p;
 			if (!download)
-				throw Stop{ Step::NoAdb };
+				return {};
 
-			Show(Step::DownloadingAdb);
 			fs::create_directories(own.parent_path(), error);
 			const fs::path zip = folder / "platform-tools.zip";
 			bool good = Run("curl", { "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "280", "-o", zip.string(), AdbUrl }, 300).code == 0;
-			good = good && Run("sha256sum", { zip.string() }, 30).out.rfind(AdbHash, 0) == 0;
+			good = good && Sha256(zip) == AdbHash;
 			good = good && Unzip(zip, "platform-tools/adb", own);
 			fs::remove(zip, error);
 			if (good)
 				fs::permissions(own, fs::perms::owner_all, error);
 			else
 				fs::remove(own, error);
-			if (!good || Run(own, { "version" }, 10).code)
-				throw Stop{ Step::NoAdb };
-			Show(Step::Searching);
-			return own;
+			return good && Run(own, { "version" }, 10).code == 0 ? own : fs::path();
 		}
 #endif
 
@@ -385,203 +406,198 @@ namespace setup
 				Device d;
 				if (line.rfind("List of", 0) == 0 || line.rfind("*", 0) == 0 || !(words >> d.serial >> d.state))
 					continue;
-				d.questPro = d.state == "device" && line.find(" device:seacliff") != std::string::npos;
+				if (line.find(" device:seacliff") != std::string::npos)
+					d.name = "Quest Pro";
+				else if (line.find(" model:SM_I610") != std::string::npos)
+					d.name = "Galaxy XR";
+				d.otherQuest = !d.name && line.find(" model:Quest") != std::string::npos;
+				d.wireless = d.serial.find(':') != std::string::npos || d.serial.find("._adb") != std::string::npos;
 				out.push_back(d);
+			}
+			std::stable_sort(out.begin(), out.end(), [](const Device& a, const Device& b) { return a.wireless < b.wireless; });
+			return out;
+		}
+
+		std::vector<std::string> Nearby(const fs::path& adb, const std::string& service)
+		{
+			std::vector<std::string> out;
+			std::istringstream lines(WithoutReturns(Run(adb, { "mdns", "services" }, 10).out));
+			for (std::string line; std::getline(lines, line);)
+			{
+				std::istringstream words(line);
+				std::string name, type, at;
+				if (words >> name >> type >> at && type.rfind(service, 0) == 0 && at.find(':') != std::string::npos)
+					out.push_back(at);
 			}
 			return out;
 		}
 
-		std::string FindHeadset(const fs::path& adb, const std::string& address)
-		{
-			if (!address.empty())
-				Run(adb, { "connect", address }, 20);
-			// a server that just started or a headset that just woke up needs a few seconds
-			const auto start = std::chrono::steady_clock::now();
-			for (;;)
-			{
-				std::string wireless;
-				bool asked = false;
-				for (const Device& d : Devices(adb))
-				{
-					asked |= d.state == "unauthorized" || d.state == "authorizing";
-					if (!d.questPro)
-						continue;
-					if (d.serial.find(':') == std::string::npos && d.serial.find("._adb") == std::string::npos)
-						return d.serial;
-					wireless = d.serial;
-				}
-				if (!wireless.empty())
-					return wireless;
-				if (std::chrono::steady_clock::now() - start > std::chrono::seconds(asked ? 90 : 6))
-					break;
-				Show(asked ? Step::Authorize : Step::Searching);
-				std::this_thread::sleep_for(std::chrono::seconds(1));
-			}
-
-			// the adb server needs a moment after its start until it knows the network
-			std::vector<std::string> nearby;
-			for (int i = 0; i < 4 && nearby.empty(); i++)
-			{
-				if (i)
-					std::this_thread::sleep_for(std::chrono::seconds(1));
-				std::istringstream lines(WithoutReturns(Run(adb, { "mdns", "services" }, 10).out));
-				for (std::string line; std::getline(lines, line);)
-				{
-					std::istringstream words(line);
-					std::string name, type, at;
-					if (words >> name >> type >> at && type.rfind("_adb._tcp", 0) == 0 && at.find(':') != std::string::npos && nearby.size() < 4)
-						nearby.push_back(at);
-				}
-			}
-			{
-				std::lock_guard<std::mutex> lock(state.mutex);
-				state.status.nearby = nearby;
-			}
-			throw Stop{ Step::NoHeadset };
-		}
-
-		struct Headset
+		struct Shell
 		{
 			fs::path adb;
 			std::string serial;
 
-			Result shell(const std::string& command, int seconds = 30) const
+			Result run(std::vector<std::string> arguments, int seconds) const
 			{
-				return Run(adb, { "-s", serial, "shell", command }, seconds);
+				arguments.insert(arguments.begin(), { "-s", serial });
+				return Run(adb, arguments, seconds);
 			}
-			Result root(const std::string& command, int seconds = 30) const
+			std::string ask(const std::string& command) const { return WithoutReturns(run({ "shell", command }, 20).out); }
+			std::string path(const std::string& package) const
 			{
-				return shell("su -c '" + command + "'", seconds);
+				std::istringstream words(ask("pm path " + package));
+				std::string first;
+				words >> first;
+				return first.rfind("package:", 0) == 0 ? first.substr(8) : "";
 			}
-			void needRoot() const
-			{
-				Show(Step::AllowRoot);
-				if (Trim(root("id -u", 90).out) != "0")
-					throw Stop{ Step::NoRoot };
-			}
-			// a new module waits in modules_update until the next restart, but already runs from there
-			std::string installed(std::string& folder) const
-			{
-				std::string text = WithoutReturns(root("for d in modules_update modules; do m=/data/adb/$d/spacesync; "
-					"if [ -f $m/module.prop ] && [ -f $m/spacesyncd ] && [ ! -e $m/disable ] && [ ! -e $m/remove ]; then echo $m; cat $m/module.prop; break; fi; done").out);
-				size_t end = text.find('\n');
-				folder = end == std::string::npos ? "" : text.substr(0, end);
-				if (folder.rfind("/data/adb/", 0) != 0)
-				{
-					folder.clear();
-					return "";
-				}
-				return Trim(text.substr(end + 1));
-			}
+			void open() const { ask("am start -n " + Package + "/.MainActivity"); }
 		};
 
-		Headset Connect(const std::string& address, bool download)
+		fs::path AppFile() { return OwnFolder() / "headset" / "SpaceSync.apk"; }
+
+		bool IsHash(const std::string& s) { return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
+
+		App Compare(const Shell& headset, const std::string& path)
 		{
+			static const std::string own = Sha256(AppFile());
+			static std::map<std::string, std::string> known;
+			if (!IsHash(own))
+				return App::Current;
+			std::string& hash = known[path];
+			if (!IsHash(hash))
+				hash = headset.ask("sha256sum '" + path + "'").substr(0, 64);
+			return !IsHash(hash) || hash == own ? App::Current : App::Different;
+		}
+
+		Headset Examine(const fs::path& adb, const Device& device)
+		{
+			const Shell shell{ adb, device.serial };
 			Headset h;
-			h.adb = FindAdb(download);
-			h.serial = FindHeadset(h.adb, address);
+			h.serial = device.serial;
+			h.name = device.name;
+			h.id = Trim(shell.ask("getprop ro.serialno"));
+			h.root = !Trim(shell.ask("command -v su || pm list packages | grep -iE 'magisk|kernelsu|ksunext|sukisu|apatch'")).empty();
+			const std::string path = shell.path(Package);
+			if (!path.empty())
+				h.app = Compare(shell, path);
+			else if (!shell.path(TestPackage).empty())
+				h.app = App::Different;
 			return h;
 		}
 
-		void Install(const Headset& h, const fs::path& zip)
+		void Search()
 		{
-			Show(Step::Installing);
-			Result pushed = Run(h.adb, { "-s", h.serial, "push", Utf8(zip), PushedZip }, 120);
-			if (pushed.code)
-				throw Stop{ Step::InstallFailed, LastLine(pushed.out) };
-			Result done = h.root(std::string("magisk --install-module ") + PushedZip, 120);
-			h.shell(std::string("rm -f ") + PushedZip);
-			if (done.code)
-				throw Stop{ Step::InstallFailed, LastLine(done.out) };
-		}
-
-		void Setup(const Key& computer, const std::string& address)
-		{
-			const fs::path module = OwnFolder() / "headset";
-			std::ifstream in(module / "module.prop", std::ios::binary);
-			std::stringstream prop;
-			prop << in.rdbuf();
-			const std::string wanted = Trim(WithoutReturns(prop.str()));
-			std::error_code error;
-			if (wanted.empty() || !fs::exists(module / "SpaceSync-QuestPro.zip", error))
-				throw Stop{ Step::NoModule };
-
-			const Headset h = Connect(address, true);
-			h.needRoot();
-			std::string folder;
-			bool renewed = false;
-			if (h.installed(folder) != wanted)
+			const fs::path adb = FindAdb(false);
+			std::vector<Headset> headsets;
+			std::string pairing;
+			Found found = Found::NoAdb;
+			if (!adb.empty())
 			{
-				Install(h, module / "SpaceSync-QuestPro.zip");
-				if (h.installed(folder) != wanted)
-					throw Stop{ Step::InstallFailed };
-				renewed = true;
+				bool waiting = false, other = false;
+				for (const Device& d : Devices(adb))
+				{
+					waiting |= d.state == "unauthorized" || d.state == "authorizing";
+					other |= d.state == "device" && d.otherQuest;
+					if (d.state != "device" || !d.name)
+						continue;
+					Headset h = Examine(adb, d);
+					if (!h.id.empty() && std::none_of(headsets.begin(), headsets.end(), [&](const Headset& o) { return o.id == h.id; }))
+						headsets.push_back(h);
+				}
+				found = !headsets.empty() ? Found::Headsets : waiting ? Found::NotAllowed : other ? Found::NotSupported : PluggedIn() ? Found::DebuggingOff : Found::Nothing;
+				for (const std::string& at : Nearby(adb, "_adb-tls-pairing._tcp"))
+					pairing = at;
 			}
-
-			Show(Step::Pairing);
-			const std::string program = folder + "/spacesyncd";
-			if (renewed)
-				h.root(program + " --quit");
-			if (renewed || h.root("pidof spacesyncd").code)
-				h.root("setsid sh " + folder + "/service.sh </dev/null >/dev/null 2>&1 &");
-
-			std::string hex;
-			for (uint8_t b : computer)
-			{
-				char two[3];
-				snprintf(two, sizeof two, "%02x", b);
-				hex += two;
-			}
-			const Result pair = h.root(program + " --pair " + hex, 40);
-			const std::string answer = Trim(pair.out);
-			if (pair.code || answer.size() != 64 || answer.find_first_not_of("0123456789abcdef") != std::string::npos)
-				throw Stop{ Step::StartFailed, LastLine(pair.out) };
 			std::lock_guard<std::mutex> lock(state.mutex);
-			for (size_t i = 0; i < state.headset.size(); i++)
-				state.headset[i] = static_cast<uint8_t>(std::strtoul(answer.substr(2 * i, 2).c_str(), nullptr, 16));
-			state.fresh = true;
-			state.status.step = Step::Paired;
+			state.status.found = found;
+			state.status.headsets = headsets;
+			state.status.pairingAddress = pairing;
+			state.looked = true;
+			state.lastLook = Clock::now();
 		}
 
-		void Log()
+		void InstallOn(const std::string& serial)
 		{
-			const Headset h = Connect("", false);
-			h.needRoot();
-			Show(Step::ReadingLog);
-			std::string folder;
-			h.installed(folder);
-			const Result log = folder.empty() ? Result{} : h.root(folder + "/spacesyncd --log");
-#ifdef _WIN32
-			const fs::path downloads = KnownFolder(FOLDERID_Downloads);
-#else
-			const char* known = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
-			const fs::path downloads = known ? fs::path(known) : folders::Data();
-#endif
-			const fs::path file = downloads / "SpaceSync-headset-log.txt";
-			std::ofstream out(file, std::ios::binary);
-			out << log.out;
-			out.close();
-			if (log.code || log.out.empty() || !out)
-				throw Stop{ Step::LogFailed, LastLine(log.out) };
-			Show(Step::LogSaved);
+			const Shell headset{ FindAdb(false), serial };
+			const fs::path file = AppFile();
+			std::error_code error;
+			if (!fs::exists(file, error))
+				throw Stop{ Problem::NoApp };
+
+			bool fresh = headset.path(Package).empty();
+			auto install = [&] { return headset.run({ "install", "-r", Utf8(file) }, 240); };
+			auto says = [](const Result& r, const char* text) { return r.out.find(text) != std::string::npos; };
+			Result r = install();
+			if (says(r, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") || says(r, "INSTALL_FAILED_VERSION_DOWNGRADE"))
+			{
+				headset.run({ "uninstall", Package }, 60);
+				fresh = true;
+				r = install();
+			}
+			if (!says(r, "Success"))
+			{
+				const size_t at = r.out.find("INSTALL_");
+				throw Stop{ Problem::NotInstalled, at == std::string::npos ? LastLine(r.out) : r.out.substr(at, r.out.find_first_of(":] \r\n", at) - at) };
+			}
+			if (!headset.path(TestPackage).empty())
+				headset.run({ "uninstall", TestPackage }, 60);
+			if (fresh)
+				headset.open();
 		}
 
-		template <class Work> void Begin(Work work)
+		void PairWith(const std::string& address, const std::string& code)
+		{
+			const fs::path adb = FindAdb(false);
+			auto connected = [&]
+			{
+				const std::vector<Device> all = Devices(adb);
+				return std::count_if(all.begin(), all.end(), [](const Device& d) { return d.state == "device"; });
+			};
+			const auto before = connected();
+			const Result r = Run(adb, { "pair", address, code }, 30);
+			if (r.out.find("Successfully paired") == std::string::npos)
+				throw Stop{ Problem::NotPaired };
+			const std::string host = address.substr(0, address.rfind(':') + 1);
+			for (int i = 0; i < 8; i++)
+			{
+				std::this_thread::sleep_for(std::chrono::seconds(1));
+				if (connected() > before)
+					return;
+				for (const std::string& at : Nearby(adb, "_adb-tls-connect._tcp"))
+					if (at.rfind(host, 0) == 0 && Run(adb, { "connect", at }, 10).out.find("connected to") != std::string::npos)
+						return;
+			}
+		}
+
+		void SearchQuietly()
+		{
+			try
+			{
+				Search();
+			}
+			catch (const std::exception&)
+			{
+			}
+		}
+
+		template <class Job> void Begin(Doing doing, const std::string& target, Job job)
 		{
 			{
 				std::lock_guard<std::mutex> lock(state.mutex);
-				if (state.status.busy)
+				if (state.status.doing != Doing::Nothing)
 					return;
-				state.status = {};
-				state.status.busy = true;
-				state.status.step = Step::Searching;
+				state.status.doing = doing;
+				state.status.target = target;
+				state.status.problem = Problem::None;
+				state.status.detail.clear();
 			}
-			std::thread([work]
+			std::thread([job]
 			{
-				Stop stop{ Step::Idle };
+				std::lock_guard<std::mutex> turn(state.turn);
+				Stop stop;
 				try
 				{
-					work();
+					job();
 				}
 				catch (const Stop& s)
 				{
@@ -589,42 +605,63 @@ namespace setup
 				}
 				catch (const std::exception& e)
 				{
-					stop = { Step::StartFailed, e.what() };
+					stop = { Problem::NotInstalled, e.what() };
 				}
+				SearchQuietly();
 				std::lock_guard<std::mutex> lock(state.mutex);
-				state.status.busy = false;
-				if (stop.step != Step::Idle)
-				{
-					state.status.step = stop.step;
-					state.status.detail = stop.detail;
-				}
+				state.status.doing = Doing::Nothing;
+				state.status.problem = stop.problem;
+				state.status.detail = stop.detail;
 			}).detach();
 		}
 	}
 
-	void Start(const Key& computer, const std::string& address)
+	void Look(int seconds)
 	{
-		Begin([computer, address] { Setup(computer, address); });
+		{
+			std::lock_guard<std::mutex> lock(state.mutex);
+			if (state.looking || state.status.doing != Doing::Nothing || (state.looked && Clock::now() - state.lastLook < std::chrono::seconds(seconds)))
+				return;
+			state.looking = true;
+		}
+		std::thread([]
+		{
+			std::lock_guard<std::mutex> turn(state.turn);
+			SearchQuietly();
+			std::lock_guard<std::mutex> lock(state.mutex);
+			state.looking = false;
+			state.looked = true;
+			state.lastLook = Clock::now();
+		}).detach();
 	}
 
-	void SaveLog()
+	void LoadAdb()
 	{
-		Begin([] { Log(); });
+		Begin(Doing::LoadingAdb, "", []
+		{
+			if (FindAdb(true).empty())
+				throw Stop{ Problem::NoAdb };
+		});
+	}
+
+	void Install(const std::string& serial)
+	{
+		Begin(Doing::Installing, serial, [serial] { InstallOn(serial); });
+	}
+
+	void Open(const std::string& serial)
+	{
+		Begin(Doing::Opening, serial, [serial] { Shell{ FindAdb(false), serial }.open(); });
+	}
+
+	void Pair(const std::string& address, const std::string& code)
+	{
+		Begin(Doing::Pairing, "", [address, code] { PairWith(address, code); });
 	}
 
 	Status Now()
 	{
 		std::lock_guard<std::mutex> lock(state.mutex);
 		return state.status;
-	}
-
-	bool TakeHeadset(Key& headset)
-	{
-		std::lock_guard<std::mutex> lock(state.mutex);
-		if (!state.fresh)
-			return false;
-		headset = state.headset;
-		state.fresh = false;
-		return true;
 	}
 }

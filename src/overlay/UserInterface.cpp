@@ -4,6 +4,7 @@
 #include "UserInterface.h"
 #include "Calibration.h"
 #include "Configuration.h"
+#include "HeadsetSetup.h"
 #include "Lighthouse.h"
 #include "Localization.h"
 #include "Theme.h"
@@ -190,6 +191,116 @@ namespace
 		default:
 			return { title, "Looking for your base stations", "Look around the room slowly", P.textMuted, false };
 		}
+	}
+
+	struct SetupText
+	{
+		const char* headline;
+		const char* detail;
+		unsigned color;
+	};
+
+	SetupText DescribeSearch(const setup::Status& now)
+	{
+		if (now.doing == setup::Doing::LoadingAdb)
+			return { "Downloading adb from Google", "SpaceSync needs it to talk to the headset", P.textMuted };
+		switch (now.found)
+		{
+		case setup::Found::NoAdb:
+			return { "App not on your headset yet?", "Connect your Quest Pro or Galaxy XR with a USB cable. This downloads adb from Google", P.textMuted };
+		case setup::Found::DebuggingOff:
+			return { "Headset connected, but USB debugging is off", "Turn on developer mode and USB debugging on the headset", P.yellow };
+		case setup::Found::NotSupported:
+			return { "This headset is not supported", "Light Sync needs a Quest Pro, a Galaxy XR or a Pimax Dream Air", P.danger };
+		case setup::Found::NotAllowed:
+			return { "Allow USB debugging in the headset", "Put it on and confirm the question", P.yellow };
+		case setup::Found::Nothing:
+			return { "App not on your headset yet?", "Turn on USB debugging on your Quest Pro or Galaxy XR and connect it with a USB cable", P.textMuted };
+		default:
+			return { "Looking for a connected headset", "", P.textMuted };
+		}
+	}
+
+	SetupText DescribeApp(const setup::Status& now, const setup::Headset& headset)
+	{
+		if (now.target == headset.serial && now.doing == setup::Doing::Installing)
+			return { headset.name, "Installing the SpaceSync app", P.textMuted };
+		if (now.target == headset.serial && now.doing == setup::Doing::Opening)
+			return { headset.name, "Opening the SpaceSync app", P.textMuted };
+		if (!headset.root)
+			return { headset.name, "No root found. Light Sync needs KernelSU or Magisk", P.danger };
+		if (headset.app == setup::App::Missing)
+			return { headset.name, "The SpaceSync app is not installed yet", P.yellow };
+		if (headset.app == setup::App::Different)
+			return { headset.name, "The SpaceSync app does not match this PC version", P.yellow };
+		return { headset.name, "The SpaceSync app is installed. Put the headset on, open it and press Start", P.green };
+	}
+
+	SetupText DescribeProblem(const setup::Status& now)
+	{
+		switch (now.problem)
+		{
+		case setup::Problem::NoAdb:
+			return { "adb could not be downloaded", "Check the internet connection, or install the Android platform tools yourself", P.danger };
+		case setup::Problem::NoApp:
+			return { "The headset app is missing in this installation", "Reinstall SpaceSync", P.danger };
+		case setup::Problem::NotPaired:
+			return { "Pairing over Wi-Fi failed", "Check the code and try again", P.danger };
+		default:
+			return { "The app could not be installed", now.detail.c_str(), P.danger };
+		}
+	}
+
+	ButtonOpts SmallButton(bool enabled = true)
+	{
+		ButtonOpts small;
+		small.fontSize = 12.0f;
+		small.padX = 12.0f;
+		small.padY = 7.0f;
+		small.enabled = enabled;
+		return small;
+	}
+
+	template <class Extra>
+	int StatusCard(float designWidth, const SetupText& text, const std::vector<const char*>& buttons, bool enabled, Extra extra)
+	{
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		const float pad = px(16.0f);
+		const float headH = TextSize(F.semibold, 13.0f, text.headline).y;
+		const float detailH = TextSize(F.regular, 12.0f, "X").y;
+		const float buttonH = TextSize(F.medium, 12.0f, "X").y + 2.0f * px(7.0f);
+		const float h = 2.0f * px(13.0f) + std::max(headH + px(4.0f) + detailH, buttonH);
+		const ImVec2 q(p.x + px(designWidth), p.y + h);
+		dl->AddRectFilled(p, q, Col(P.inputBg), px(5.0f));
+		dl->AddRect(p, q, Col(P.borderStrong), px(5.0f));
+
+		const float textY = p.y + (h - headH - px(4.0f) - detailH) * 0.5f;
+		dl->AddCircleFilled(ImVec2(p.x + pad + px(4.0f), textY + headH * 0.5f), px(4.0f), Col(text.color), 16);
+		const float textX = p.x + pad + px(20.0f);
+		DrawText(dl, F.semibold, 13.0f, ImVec2(textX, textY), P.textStrong, text.headline);
+		DrawText(dl, F.regular, 12.0f, ImVec2(textX, textY + headH + px(4.0f)), P.textMuted, text.detail);
+
+		const ButtonOpts small = SmallButton(enabled);
+		float x = q.x - pad;
+		int clicked = -1;
+		for (int i = static_cast<int>(buttons.size()) - 1; i >= 0; i--)
+		{
+			x -= TextSize(F.medium, 12.0f, buttons[i]).x + 2.0f * px(small.padX);
+			ImGui::SetCursorScreenPos(ImVec2(x, p.y + (h - buttonH) * 0.5f));
+			if (Button(buttons[i], small))
+				clicked = i;
+			x -= px(8.0f);
+		}
+		extra(x, p.y, h);
+		ImGui::SetCursorScreenPos(p);
+		ImGui::Dummy(ImVec2(q.x - p.x, h));
+		return clicked;
+	}
+
+	int StatusCard(float designWidth, const SetupText& text, const std::vector<const char*>& buttons, bool enabled = true)
+	{
+		return StatusCard(designWidth, text, buttons, enabled, [](float, float, float) {});
 	}
 }
 
@@ -1451,56 +1562,24 @@ void UserInterface::RenderLightSync(float designWidth)
 	const bool looking = light.connected() && st.state == LightSync::LookingForStations;
 	const bool choose = light.known && st.found > 1 && (st.link == LightSync::Searching || looking);
 
+	std::vector<const char*> buttons;
+	const bool canTurnOff = light.active || !light.paired;
+	if (canTurnOff)
+		buttons.push_back(light.active ? "Turn off" : "Cancel");
+	if (light.paired)
+		buttons.push_back("Forget headset");
+
 	VSpace(12.0f);
-	ImDrawList* dl = ImGui::GetWindowDrawList();
-	const ImVec2 p = ImGui::GetCursorScreenPos();
 	const float left = ImGui::GetCursorPosX();
-	const float pad = px(16.0f);
-	const float headH = TextSize(F.semibold, 13.0f, text.headline).y;
-	const float detailH = TextSize(F.regular, 12.0f, "X").y;
-	const float buttonH = TextSize(F.medium, 12.0f, "X").y + 2.0f * px(7.0f);
-	const float h = 2.0f * px(13.0f) + std::max(headH + px(4.0f) + detailH, buttonH);
-	const ImVec2 q(p.x + px(designWidth), p.y + h);
-	dl->AddRectFilled(p, q, Col(P.inputBg), px(5.0f));
-	dl->AddRect(p, q, Col(P.borderStrong), px(5.0f));
-
-	const float textY = p.y + (h - headH - px(4.0f) - detailH) * 0.5f;
-	dl->AddCircleFilled(ImVec2(p.x + pad + px(4.0f), textY + headH * 0.5f), px(4.0f), Col(text.color), 16);
-	const float textX = p.x + pad + px(20.0f);
-	DrawText(dl, F.semibold, 13.0f, ImVec2(textX, textY), P.textStrong, text.headline);
-	DrawText(dl, F.regular, 12.0f, ImVec2(textX, textY + headH + px(4.0f)), P.textMuted, text.detail.c_str());
-
-	struct Item { const char* label; bool shown; };
-	const Item items[] = {
-		{ "Turn off", light.active },
-		{ "Cancel", !light.active && !light.paired },
-		{ "Forget headset", light.paired },
-	};
-	ButtonOpts small;
-	small.fontSize = 12.0f;
-	small.padX = 12.0f;
-	small.padY = 7.0f;
-	float x = q.x - pad;
-	int clicked = -1;
-	for (int i = 2; i >= 0; i--)
+	const int clicked = StatusCard(designWidth, { text.headline, text.detail.c_str(), text.color }, buttons, true, [&](float x, float y, float h)
 	{
-		if (!items[i].shown)
-			continue;
-		x -= TextSize(F.medium, 12.0f, items[i].label).x + 2.0f * px(small.padX);
-		ImGui::SetCursorScreenPos(ImVec2(x, p.y + (h - buttonH) * 0.5f));
-		if (Button(items[i].label, small))
-			clicked = i;
-		x -= px(8.0f);
-	}
-	if (pairing)
-	{
+		if (!pairing)
+			return;
 		char code[16];
 		std::snprintf(code, sizeof code, "%.3s %.3s", st.code, st.code + 3);
 		const ImVec2 size = TextSize(F.monoMedium, 22.0f, code);
-		DrawText(dl, F.monoMedium, 22.0f, ImVec2(x - px(12.0f) - size.x, p.y + (h - size.y) * 0.5f), P.textBright, code);
-	}
-	ImGui::SetCursorScreenPos(p);
-	ImGui::Dummy(ImVec2(q.x - p.x, h));
+		DrawText(ImGui::GetWindowDrawList(), F.monoMedium, 22.0f, ImVec2(x - px(12.0f) - size.x, y + (h - size.y) * 0.5f), P.textBright, code);
+	});
 
 	if (choose)
 	{
@@ -1517,7 +1596,7 @@ void UserInterface::RenderLightSync(float designWidth)
 			if (!first)
 				ImGui::SameLine(0.0f, px(8.0f));
 			first = false;
-			if (Button(label, small))
+			if (Button(label, SmallButton()))
 			{
 				light.address = found.address;
 				light.command = protocol::LightSyncConnect;
@@ -1526,12 +1605,87 @@ void UserInterface::RenderLightSync(float designWidth)
 		}
 	}
 
-	if (clicked == 0 || clicked == 1)
+	if (clicked < 0)
+		return;
+	if (canTurnOff && clicked == 0)
 		light.turnOff();
-	else if (clicked == 2)
+	else
 		light.forget();
-	if (clicked >= 0)
-		ApplySoon();
+	ApplySoon();
+}
+
+void UserInterface::RenderHeadsetSetup(float designWidth)
+{
+	const LightSync& light = CalCtx.lightSync;
+	if (light.known && light.status.local)
+		return;
+	const bool connected = light.connected();
+	const bool outdated = light.known && light.status.link == LightSync::VersionMismatch;
+	setup::Look(connected ? 60 : 5);
+	const setup::Status now = setup::Now();
+	const bool idle = now.doing == setup::Doing::Nothing;
+
+	for (const setup::Headset& headset : now.headsets)
+	{
+		const bool current = headset.app == setup::App::Current;
+		if (connected && current)
+			continue;
+		VSpace(8.0f);
+		ImGui::PushID(headset.id.c_str());
+		const char* button = current ? "Open app" : headset.app == setup::App::Missing ? "Install" : "Update";
+		if (StatusCard(designWidth, DescribeApp(now, headset), { button }, idle) == 0)
+			current ? setup::Open(headset.serial) : setup::Install(headset.serial);
+		ImGui::PopID();
+	}
+
+	const bool pairable = !connected && !now.pairingAddress.empty();
+	if (!connected && !pairable && now.headsets.empty() && (!light.paired || outdated))
+	{
+		VSpace(8.0f);
+		std::vector<const char*> buttons;
+		if (now.found == setup::Found::NoAdb)
+			buttons.push_back("Find headset");
+		if (StatusCard(designWidth, DescribeSearch(now), buttons, idle) == 0)
+			setup::LoadAdb();
+		if (now.found == setup::Found::Nothing)
+		{
+			VSpace(6.0f);
+			TextWrapped(F.regular, 12.0f, P.textDim, designWidth, "No cable? Open Wireless debugging in the developer settings of the headset and tap Pair device with pairing code.");
+		}
+	}
+
+	if (pairable)
+	{
+		VSpace(8.0f);
+		const bool pairing = now.doing == setup::Doing::Pairing;
+		const bool whole = std::strspn(pairingCode_, "0123456789") == 6;
+		const int clicked = StatusCard(designWidth, { "Pair over Wi-Fi", pairing ? "Pairing" : "Type in the code that the headset shows", P.yellow }, { "Pair" }, idle && whole, [&](float x, float y, float h)
+		{
+			PushFont(F.monoMedium, 14.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12.0f), px(6.0f)));
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, px(4.0f));
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+			ImGui::PushStyleColor(ImGuiCol_FrameBg, Col(P.button));
+			ImGui::PushStyleColor(ImGuiCol_Border, Col(P.borderButton));
+			ImGui::SetCursorScreenPos(ImVec2(x - px(88.0f), y + (h - ImGui::GetFrameHeight()) * 0.5f));
+			ImGui::SetNextItemWidth(px(88.0f));
+			ImGui::InputTextWithHint("##pairingCode", "000000", pairingCode_, sizeof pairingCode_, ImGuiInputTextFlags_CharsDecimal);
+			ImGui::PopStyleColor(2);
+			ImGui::PopStyleVar(3);
+			PopFont();
+		});
+		if (clicked == 0)
+		{
+			setup::Pair(now.pairingAddress, pairingCode_);
+			pairingCode_[0] = 0;
+		}
+	}
+
+	if (now.problem != setup::Problem::None)
+	{
+		VSpace(8.0f);
+		StatusCard(designWidth, DescribeProblem(now), {});
+	}
 }
 
 void UserInterface::RenderSettings()
@@ -1656,7 +1810,10 @@ void UserInterface::RenderSettings()
 
 		ImGui::SetCursorPos(ImVec2(cardsX, rowY2 + cardH2));
 		if (light.enabled || light.active)
+		{
 			RenderLightSync(fullW);
+			RenderHeadsetSetup(fullW);
+		}
 
 		if ((pickHmd && !isHmd) || (pickNoTracker && !isNoTracker) || (pickLighthouse && CalCtx.followSlamHmd))
 		{

@@ -11,29 +11,36 @@ The Quest Pro uses the same app. The program finds out on which headset it runs.
 
 ## Build
 
-You need the Android NDK, Gradle 8.9, JDK 17 or 21 and the Android SDK (platform 35, build tools 36.0.0). Set `ANDROID_HOME` and `JAVA_HOME`.
+You need the Android NDK, Gradle 8.9, JDK 17 or 21 and the Android SDK (platform 35, build tools 36.0.0). On Windows also Git for Windows.
 
-1. Build the root program. This puts `libspacesyncd.so` into the app.
+```
+./build.sh
+```
 
-   ```
-   NDK=/path/to/ndk ./headset/build.sh
-   ```
+It builds the root program and the app. The result is `bin/headset/SpaceSync.apk` in the main folder. `build.bat` and `build.sh` in the main folder run it for you and pack the app into the installer. If nothing changed, it is skipped. The version number comes from `build.bat`.
 
-2. Build the app.
+The tools are found on their own if they are in the usual folders. If not, set `NDK`, `ANDROID_HOME` and `JAVA_HOME` and put `gradle` into your `PATH`.
 
-   ```
-   gradle :app:assembleDebug
-   ```
+To look at the UI without a headset, run `gradle :app:assembleDebug -PsampleState=aligned`. Then it only shows sample data.
 
-The APK lands in `app/build/outputs/apk/debug`. To look at the UI without a headset, add `-PsampleState=aligned`. Then it only shows sample data.
+### Signing
+
+Android only updates an app if the new one is signed with the same key. Without your own key the debug key of your PC is used. For a release, put a `signing.properties` into this folder:
+
+```
+storeFile=C:/path/to/spacesync.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+It is in `.gitignore`. Never upload it or the key. If a headset has an app with another key, SpaceSync removes that one first. The pairing stays, but root has to be allowed again.
 
 ## Install
 
-1. `adb install -r app/build/outputs/apk/debug/app-debug.apk`
-2. Open the app, press Start and allow root when KernelSU asks.
-3. Pick **Light Sync Driven** in SpaceSync on the PC and confirm the code on the headset.
+SpaceSync on the PC does it, see the [main README](../../README.md#install-on-a-galaxy-xr-or-quest-pro). By hand: `adb install -r bin/headset/SpaceSync.apk`.
 
-After that it connects on its own.
+The app asks for root when you press Start for the first time, not when you open it.
 
 ## Licenses
 

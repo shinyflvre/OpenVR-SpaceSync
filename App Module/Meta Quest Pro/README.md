@@ -4,7 +4,7 @@ The camera part of Light Sync for the Quest Pro. Only the positions and times of
 
 Needs a rooted Quest Pro with Magisk.
 
-The Quest Pro uses the same app as the Galaxy XR. Build and install it like it says in [../GalaxyXR](../GalaxyXR), the app finds out on which headset it runs. `headset` has the two files that only the Quest Pro needs:
+The Quest Pro uses the same app as the Galaxy XR, the app finds out on which headset it runs. SpaceSync on the PC installs it, see the [main README](../../README.md#install-on-a-galaxy-xr-or-quest-pro). How to build it is in [../GalaxyXR](../GalaxyXR). `headset` has the files that only the Quest Pro needs:
 
 * `quest_reader.h` reads the cameras.
 * `quest_lens.h` reads the lens calibration of the headset.

@@ -69,6 +69,7 @@ private:
 	void RenderSmoothing();
 	void RenderSettings();
 	void RenderLightSync(float designWidth);
+	void RenderHeadsetSetup(float designWidth);
 	void RenderFooter();
 	void RenderWizard();
 	void RenderConfirm();
@@ -84,6 +85,7 @@ private:
 	double editStep_ = 0.1;
 	bool confirmRemove_ = false;
 	bool wizardOpen_ = false;
+	char pairingCode_[7] = {};
 	float scrollTarget_ = 0.0f;
 	float scrollApplied_ = 0.0f;
 	int scrollTab_ = -1;

@@ -1,3 +1,2 @@
 # These run on Linux and Android, Windows line endings break them
 *.sh text eol=lf
-"App Module/Meta Quest Pro/module/**" text eol=lf

@@ -50,6 +50,7 @@ add_executable(SpaceSync
     "src/overlay/Localization.cpp"
     "src/overlay/Sound.cpp"
     "src/overlay/EmbeddedFiles.cpp"
+    "src/overlay/HeadsetSetup.cpp"
 )
 
 target_compile_features(SpaceSync PUBLIC cxx_std_20)
@@ -89,7 +90,7 @@ target_link_libraries(SpaceSync
 )
 
 if (WIN32)
-    target_link_libraries(SpaceSync PRIVATE winmm windowsapp)
+    target_link_libraries(SpaceSync PRIVATE winmm windowsapp bcrypt cfgmgr32 urlmon shell32 ole32)
     set_target_properties(SpaceSync PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_options(SpaceSync PRIVATE "/ENTRY:mainCRTStartup")
     target_compile_options(SpaceSync PRIVATE "/utf-8")

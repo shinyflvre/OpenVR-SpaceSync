@@ -35,6 +35,17 @@ cp dev-resources/driver/driver.vrdrivermanifest "$out/driver/"
 cp -r dev-resources/driver/resources "$out/driver/"
 install -s -m 755 "$build/driver_spacesync.so" "$out/driver/bin/linux64/"
 
+app=0
+bash "App Module/GalaxyXR/build.sh" || app=$?
+if [ "$app" != 0 ] && [ "$app" != 3 ]; then
+	exit "$app"
+fi
+if [ -f bin/headset/SpaceSync.apk ]; then
+	install -D -m 644 bin/headset/SpaceSync.apk "$out/headset/SpaceSync.apk"
+else
+	echo "[build] WARNING: the headset app is missing, this build cannot install it on a headset"
+fi
+
 tar -czf bin/linux/SpaceSync-Linux.tar.gz -C bin/linux SpaceSync
 echo "[build] OK: bin/linux/SpaceSync-Linux.tar.gz"
 

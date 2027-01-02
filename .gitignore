@@ -42,6 +42,9 @@ build
 .gradle/
 .kotlin/
 local.properties
+signing.properties
+*.jks
+*.keystore
 *.apk
 
 # Installer inputs staged into bin/ by build.bat (copies of resources/)
