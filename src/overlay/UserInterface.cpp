@@ -2446,25 +2446,30 @@ void UserInterface::RenderSetup()
 	y += pad.y;
 
 	const bool abort = light.waiting() && !light.paired;
+	enum class Act { None, Done, Cancel, Skip, Run };
 	std::vector<std::pair<const char*, Kind>> buttons;
-	buttons.emplace_back(guide.finished() ? "Done" : abort ? "Cancel" : "Close", guide.finished() ? Kind::Primary : Kind::Normal);
+	std::vector<Act> acts;
+	auto offer = [&](Act act, const char* label, Kind kind) { acts.push_back(act); buttons.emplace_back(label, kind); };
+	if (guide.finished())
+		offer(Act::Done, "Done", Kind::Primary);
+	else if (abort)
+		offer(Act::Cancel, "Cancel", Kind::Normal);
 	if (guide.skippable)
-		buttons.emplace_back("Already installed", Kind::Normal);
+		offer(Act::Skip, "Already installed", Kind::Normal);
 	if (guide.action)
-		buttons.emplace_back(guide.action, Kind::Primary);
-	const int clicked = DialogFoot(y, buttons, idle || guide.finished());
-	if (clicked == 0)
-	{
+		offer(Act::Run, guide.action, Kind::Primary);
+	const int clicked = buttons.empty() ? -1 : DialogFoot(y, buttons, idle || guide.finished());
+	const Act act = clicked < 0 ? Act::None : acts[clicked];
+	if (act == Act::Done || act == Act::Cancel)
 		setupOpen_ = false;
-		if (!guide.finished() && abort)
-		{
-			light.turnOff();
-			KeepLightSync();
-		}
+	if (act == Act::Cancel)
+	{
+		light.turnOff();
+		KeepLightSync();
 	}
-	else if (clicked > 0 && guide.skippable && clicked == 1)
+	else if (act == Act::Skip)
 		setupInstalled_ = true;
-	else if (clicked > 0)
+	else if (act == Act::Run)
 	{
 		if (guide.task == Task::FindHeadset)
 			setup::LoadAdb();
