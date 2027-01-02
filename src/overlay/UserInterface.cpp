@@ -1987,8 +1987,10 @@ namespace
 		const Type heading = Heading();
 		Put(ImGui::GetWindowDrawList(), heading, ImVec2(origin.x + pad.x + Hair(), y + (size.y - heading.line) * 0.5f), P.ink,
 			Shorten(heading, title, width - 2.0f * pad.x - size.x - rem(1.0f)).c_str());
+		ImGui::PushID("##head");
 		if (Button("Close", ImVec2(origin.x + width - pad.x - Hair() - size.x, y), flat))
 			open = false;
+		ImGui::PopID();
 		DialogLine(y + size.y + pad.y);
 		return y + size.y + pad.y + Hair();
 	}
@@ -2012,12 +2014,14 @@ namespace
 		}
 		float x = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - pad.x - Hair() - total + rem(1.0f);
 		int clicked = -1;
+		ImGui::PushID("##foot");
 		for (size_t i = 0; i < buttons.size(); i++)
 		{
 			if (Button(buttons[i].first, ImVec2(x, y + (height - sizes[i].y) * 0.5f), looks[i], enabled || buttons[i].second == Kind::Normal))
 				clicked = (int)i;
 			x += sizes[i].x + rem(1.0f);
 		}
+		ImGui::PopID();
 		y += height + pad.y + Hair();
 		return clicked;
 	}

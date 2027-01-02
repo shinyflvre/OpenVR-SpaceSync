@@ -98,7 +98,9 @@ namespace ui
 		for (int i = 0; i < count; i++)
 		{
 			const float w = Width(type, labels[i]) + 2.0f * rem(0.92f);
+			ImGui::PushID(i);
 			const Touch touch = Hit(labels[i], ImVec2(x, top), ImVec2(x + w, bottom));
+			ImGui::PopID();
 			if (i == active || touch.hovered)
 				Box(dl, ImVec2(x, top), ImVec2(x + w, bottom), P.buttonHover, None, px(4.5f));
 			Put(dl, type, ImVec2(x + rem(0.92f), (top + bottom - type.line) * 0.5f), i == active ? P.white : P.mute, labels[i]);
