@@ -98,9 +98,9 @@ SteamVR를 닫고 [릴리스](https://github.com/shinyflvre/OpenVR-SpaceSync/rel
 
 2. 헤드셋을 케이블로 PC에 연결합니다. 헤드셋을 쓰고 USB 디버깅을 허용합니다.
 
-3. PC의 SpaceSync에서 **설정**을 열고 **Light Sync 기준**을 선택합니다. 바로 아래에 헤드셋이 표시됩니다. **설치**를 누르세요. 대신 **헤드셋 찾기**가 보이면 그것을 먼저 누릅니다. 그러면 SpaceSync가 헤드셋과 통신하는 데 필요한 adb를 Google에서 내려받습니다.
+3. PC의 SpaceSync에서 **설정**을 열고 **Light Sync 기준**을 선택합니다. 단계를 안내하는 창이 열립니다. **설치**를 누르세요. 대신 **헤드셋 찾기**가 보이면 그것을 먼저 누릅니다. 그러면 SpaceSync가 헤드셋과 통신하는 데 필요한 adb를 Google에서 내려받습니다.
 
-4. 헤드셋을 씁니다. SpaceSync 앱에서 **시작**을 누르고, KernelSU나 Magisk가 물으면 루트 권한을 허용합니다. Magisk는 10초만 기다립니다. 놓쳤다면 Magisk 앱의 슈퍼유저에서 SpaceSync를 켜고 시작을 다시 누르세요.
+4. 헤드셋을 쓰고 SteamVR을 실행합니다. Light Sync는 SteamVR이 실행 중일 때만 작동합니다. 그다음 SpaceSync 앱에서 **시작**을 누르고, KernelSU나 Magisk가 물으면 루트 권한을 허용합니다. Magisk는 10초만 기다립니다. 놓쳤다면 Magisk 앱의 슈퍼유저에서 SpaceSync를 켜고 시작을 다시 누르세요.
 
 5. 양쪽에 같은 여섯 자리 코드가 표시됩니다. 헤드셋에서 확인합니다.
 
@@ -110,7 +110,7 @@ SteamVR를 닫고 [릴리스](https://github.com/shinyflvre/OpenVR-SpaceSync/rel
 
 **직접 설치:** 앱은 SpaceSync 설치 폴더(보통 `C:\Program Files\SpaceSync`)의 `headset\SpaceSync.apk`입니다. SideQuest나 `adb install -r SpaceSync.apk`로 설치하세요.
 
-**업데이트:** PC의 SpaceSync를 업데이트해서 헤드셋의 앱과 달라지면 같은 자리에 **업데이트**가 나타납니다. 헤드셋을 연결하고 누르세요. 다시 페어링할 필요는 없습니다.
+**업데이트:** PC의 SpaceSync를 업데이트해서 헤드셋의 앱과 달라지면 헤드셋을 연결하고 같은 창을 다시 여세요. 설치 대신 **업데이트**가 나타납니다. 다시 페어링할 필요는 없습니다.
 
 Quest Pro 지원은 새로 추가되어 아직 많이 테스트하지 못했습니다.
 

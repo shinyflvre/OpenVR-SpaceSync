@@ -33,6 +33,7 @@ struct LightSync
 	protocol::LightSyncStatus status = {};
 
 	bool connected() const { return known && status.listening && status.link == Connected; }
+	bool waiting() const { return enabled && !active && !declined && !compare; }
 
 	void turnOn()
 	{

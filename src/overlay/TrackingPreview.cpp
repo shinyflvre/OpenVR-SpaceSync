@@ -236,10 +236,10 @@ void TrackingPreview::Render(ImVec2 size)
 		hmdValid = poses[vr::k_unTrackedDeviceIndex_Hmd].bPoseIsValid;
 	}
 
-	const Type type = Sized(F.medium, px(size.x < px(550.0f) ? 12.0f : 13.0f));
+	const Type type = Sized(F.medium, px(size.x < px(410.0f) ? 10.0f : 10.5f));
 	if (!hmdValid)
 	{
-		const Block text = Wrap(type, "Waiting for SteamVR tracking...", size.x - px(20.0f));
+		const Block text = Wrap(type, "Waiting for SteamVR tracking...", size.x - px(15.0f));
 		PutCentered(dl, type, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y - text.height) * 0.5f), kWaiting, text);
 		return;
 	}
@@ -290,10 +290,10 @@ void TrackingPreview::Render(ImVec2 size)
 	char count[96];
 	std::snprintf(count, sizeof count, "%d %s", (int)markers.size(), loc::tr("devices tracked"));
 	const char* hint = "Drag to orbit  \xc2\xb7  Scroll to zoom";
-	const Type note = Sized(F.medium, px(12.0f));
+	const Type note = Sized(F.medium, px(10.0f));
 	const float countWidth = Width(note, count), hintWidth = Width(note, hint);
-	const bool stacked = countWidth + hintWidth + px(54.0f) > size.x;
-	const float bottom = p1.y - px(stacked ? 51.0f : 33.0f);
+	const bool stacked = countWidth + hintWidth + px(40.0f) > size.x;
+	const float bottom = p1.y - px(stacked ? 40.0f : 26.0f);
 
 	dl->PushClipRect(ImVec2(p0.x + Hair(), p0.y + Hair()), ImVec2(p1.x - Hair(), bottom), true);
 	const float extent = 3.0f;
@@ -317,7 +317,7 @@ void TrackingPreview::Render(ImVec2 size)
 	dl->PopClipRect();
 
 	auto clamp = [](float v, float least, float most) { return std::min(std::max(least, most), std::max(least, v)); };
-	const float room = clamp(std::min(size.x / px(440.0f), size.y / px(380.0f)), 0.68f, 1.15f);
+	const float room = clamp(std::min(size.x / px(440.0f), size.y / px(380.0f)), 0.51f, 0.86f);
 	std::vector<Marker> seen;
 	for (Marker& m : markers)
 	{
@@ -326,8 +326,8 @@ void TrackingPreview::Render(ImVec2 size)
 		m.scale = S() * room * clamp(3.4f / m.depth, 0.8f, 1.28f);
 		m.rx = (m.shape == Shape::Head ? 23.0f : 16.0f) * m.scale;
 		m.ry = 18.0f * m.scale;
-		m.at.x = clamp(m.at.x, p0.x + m.rx + px(6.0f), p1.x - m.rx - px(6.0f));
-		m.at.y = clamp(m.at.y, p0.y + m.ry + px(6.0f), bottom - m.ry - px(4.0f));
+		m.at.x = clamp(m.at.x, p0.x + m.rx + px(4.5f), p1.x - m.rx - px(4.5f));
+		m.at.y = clamp(m.at.y, p0.y + m.ry + px(4.5f), bottom - m.ry - px(3.0f));
 		seen.push_back(m);
 	}
 	std::stable_sort(seen.begin(), seen.end(), [](const Marker& a, const Marker& b) { return a.depth > b.depth; });
@@ -342,15 +342,15 @@ void TrackingPreview::Render(ImVec2 size)
 	for (const Marker& m : seen)
 	{
 		const float width = Width(type, m.label.c_str());
-		const float left = m.at.x - m.rx - width - px(8.0f), right = m.at.x + m.rx + px(8.0f), middle = m.at.x - width * 0.5f;
+		const float left = m.at.x - m.rx - width - px(6.0f), right = m.at.x + m.rx + px(6.0f), middle = m.at.x - width * 0.5f;
 		const bool leftHalf = m.at.x < (p0.x + p1.x) * 0.5f;
 		const float xs[3] = { leftHalf ? left : right, leftHalf ? right : left, middle };
-		std::vector<ImVec2> spots = { { xs[0], m.at.y }, { xs[1], m.at.y }, { middle, m.at.y - m.ry - px(11.0f) }, { middle, m.at.y + m.ry + px(11.0f) } };
-		for (int i = 1; (float)i <= std::ceil(size.y / px(18.0f)); i++)
+		std::vector<ImVec2> spots = { { xs[0], m.at.y }, { xs[1], m.at.y }, { middle, m.at.y - m.ry - px(8.5f) }, { middle, m.at.y + m.ry + px(8.5f) } };
+		for (int i = 1; (float)i <= std::ceil(size.y / px(14.0f)); i++)
 			for (float x : xs)
 			{
-				spots.emplace_back(x, m.at.y - px(18.0f) * (float)i);
-				spots.emplace_back(x, m.at.y + px(18.0f) * (float)i);
+				spots.emplace_back(x, m.at.y - px(14.0f) * (float)i);
+				spots.emplace_back(x, m.at.y + px(14.0f) * (float)i);
 			}
 
 		float lowest = 1e30f;
@@ -358,10 +358,10 @@ void TrackingPreview::Render(ImVec2 size)
 		Area area = {};
 		for (ImVec2 spot : spots)
 		{
-			spot.x = clamp(spot.x, p0.x + px(9.0f), p1.x - width - px(9.0f));
-			if (spot.y < p0.y + px(11.0f) || spot.y > bottom - px(10.0f))
+			spot.x = clamp(spot.x, p0.x + px(7.0f), p1.x - width - px(7.0f));
+			if (spot.y < p0.y + px(8.5f) || spot.y > bottom - px(8.0f))
 				continue;
-			const Area box = { spot.x - px(4.0f), spot.y - px(9.0f), spot.x + width + px(4.0f), spot.y + px(9.0f) };
+			const Area box = { spot.x - px(3.0f), spot.y - px(7.0f), spot.x + width + px(3.0f), spot.y + px(7.0f) };
 			const bool overlaps = std::any_of(occupied.begin(), occupied.end(), [&](const Area& o) {
 				return box.left < o.right && box.right > o.left && box.top < o.bottom && box.bottom > o.top;
 			});
@@ -383,6 +383,6 @@ void TrackingPreview::Render(ImVec2 size)
 	}
 
 	const float line = note.line * 0.5f;
-	Put(dl, note, ImVec2(p0.x + px(15.0f), p1.y - px(stacked ? 33.0f : 18.0f) - line), kNote, count);
-	Put(dl, note, ImVec2(stacked ? p0.x + px(15.0f) : p1.x - px(15.0f) - hintWidth, p1.y - px(stacked ? 15.0f : 18.0f) - line), kNote, hint);
+	Put(dl, note, ImVec2(p0.x + px(12.0f), p1.y - px(stacked ? 27.0f : 14.0f) - line), kNote, count);
+	Put(dl, note, ImVec2(stacked ? p0.x + px(12.0f) : p1.x - px(12.0f) - hintWidth, p1.y - px(stacked ? 13.0f : 14.0f) - line), kNote, hint);
 }

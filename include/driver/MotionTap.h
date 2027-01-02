@@ -17,7 +17,7 @@ namespace motion
 	public:
 		static constexpr uint32_t nobody = 0xffffffff;
 		static constexpr uint32_t capacity = 128;
-		static constexpr double spacing = 0.004;
+		static constexpr double spacing = 0.003;
 		static constexpr double patience = 1.0;
 
 		bool wants(uint32_t id) const { return wanted.load(std::memory_order_relaxed) == id; }

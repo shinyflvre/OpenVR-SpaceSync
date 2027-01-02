@@ -98,9 +98,9 @@ SpaceSync 不会帮你 root 头显，需要事先完成。Galaxy XR 和 Quest Pr
 
 2. 用线把头显连到电脑。戴上头显，在弹出提示时允许 USB 调试。
 
-3. 在电脑上的 SpaceSync 里打开**设置**，选择 **Light Sync 主导**。头显会显示在正下方。点击**安装**。如果看到的是**查找头显**，就先点它。SpaceSync 会从 Google 下载 adb，它需要 adb 才能和头显通信。
+3. 在电脑上的 SpaceSync 里打开**设置**，选择 **Light Sync 主导**。会打开一个窗口，带你一步步完成。点击**安装**。如果看到的是**查找头显**，就先点它。SpaceSync 会从 Google 下载 adb，它需要 adb 才能和头显通信。
 
-4. 戴上头显。在 SpaceSync 应用里按**开始**，KernelSU 或 Magisk 询问时允许 root 权限。Magisk 只等十秒。如果错过了，在 Magisk 应用的超级用户里打开 SpaceSync，再按一次开始。
+4. 戴上头显并启动 SteamVR，Light Sync 只在 SteamVR 运行时有效。然后在 SpaceSync 应用里按**开始**，KernelSU 或 Magisk 询问时允许 root 权限。Magisk 只等十秒。如果错过了，在 Magisk 应用的超级用户里打开 SpaceSync，再按一次开始。
 
 5. 两边会显示相同的六位数代码。在头显上确认。
 
@@ -110,7 +110,7 @@ SpaceSync 不会帮你 root 头显，需要事先完成。Galaxy XR 和 Quest Pr
 
 **手动安装：** 应用是 SpaceSync 安装目录里的 `headset\SpaceSync.apk`，目录通常是 `C:\Program Files\SpaceSync`。用 SideQuest 或 `adb install -r SpaceSync.apk` 安装。
 
-**更新：** 更新了电脑上的 SpaceSync 之后，如果头显上的应用与之不同，同一位置会出现**更新**。连接头显并点击即可，不用重新配对。
+**更新：** 更新了电脑上的 SpaceSync 之后，如果头显上的应用与之不同，请连接头显并再次打开同一个窗口，那里会显示**更新**而不是安装。不用重新配对。
 
 Quest Pro 的支持是新加的，测试还不多。
 

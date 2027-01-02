@@ -23,7 +23,7 @@ namespace ui
 		float size = 0.94f;
 		float padX = 1.15f;
 		float padY = 0.62f;
-		float radius = 8.0f;
+		float radius = 6.0f;
 		float least = 0.0f;
 	};
 

@@ -9,6 +9,7 @@
 #include <openvr.h>
 
 #include "MotionMeter.h"
+#include "MotionPreview.h"
 #include "TrackingPreview.h"
 
 struct VRDevice
@@ -76,6 +77,9 @@ private:
 	float RenderSettings(ImVec2 pos, float width);
 	float RenderMethods(ImVec2 pos, float width);
 	float RenderLightSync(ImVec2 pos, float width);
+	float RenderLightSyncNotice(ImVec2 pos, float width);
+	void OfferSetup();
+	void OpenSetup();
 	void LeaveEdit(bool save);
 
 	void RenderPicker();
@@ -88,6 +92,7 @@ private:
 
 	Tab tab_ = Tab::Calibration;
 	TrackingPreview preview_;
+	MotionPreview motionPreview_;
 	MotionMeter motion_[vr::k_unMaxTrackedDeviceCount];
 	bool closing_ = false;
 	bool overlayInput_ = false;
@@ -101,6 +106,10 @@ private:
 	bool aboutOpen_ = false;
 	bool wizardOpen_ = false;
 	std::string setupTarget_;
+	bool setupOffered_ = false;
+	bool setupPimax_ = false;
+	bool setupInstalled_ = false;
+	double setupSince_ = 0.0;
 	char pairingCode_[7] = {};
 	float scrollTarget_ = 0.0f;
 	float scrollApplied_ = 0.0f;

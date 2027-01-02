@@ -107,6 +107,8 @@ namespace
 		const LightSync& light = CalCtx.lightSync;
 		const auto& st = light.status;
 
+		if (!vr::VRSystem())
+			return { "Waiting", "Waiting for SteamVR", "Light Sync only works while SteamVR is running", P.warn, false };
 		if (DriverHasOtherVersion())
 			return { "Stopped", "Driver and app have different versions", "Restart SteamVR. If that does not help, reinstall SpaceSync", P.bad, false };
 		if (!DriverConnected())
@@ -137,7 +139,9 @@ namespace
 				return { "Holding", "Connection to the headset lost", "The last alignment is kept until the headset is back", P.warn, false };
 			if (!light.paired && st.found > 1)
 				return { "Connecting", "Several headsets found", "Choose yours", P.warn, false };
-			return { "Connecting", "Waiting for your headset", "Open the SpaceSync app on the headset and press Start", P.mute, false };
+			if (light.paired)
+				return { "Connecting", "Waiting for your headset", "Turn it on and wait a moment, it connects on its own", P.warn, false };
+			return { "Connecting", "Waiting for your headset", "Open the SpaceSync app on the headset and press Start", P.warn, false };
 		}
 
 		if (light.compare)
@@ -249,6 +253,157 @@ namespace
 				best = &headset;
 		}
 		return best;
+	}
+
+	struct Choice
+	{
+		std::string label;
+		std::string address;
+	};
+
+	std::vector<Choice> HeadsetChoices()
+	{
+		const LightSync& light = CalCtx.lightSync;
+		const auto& st = light.status;
+		const bool looking = light.connected() && st.state == LightSync::LookingForStations;
+		std::vector<Choice> choices;
+		if (!light.known || st.found < 2 || (st.link != LightSync::Searching && !looking))
+			return choices;
+		for (uint32_t i = 0; i < st.found && i < protocol::MaxLightSyncHeadsets; i++)
+		{
+			const auto& found = st.headsets[i];
+			if (looking && !std::strcmp(found.address, st.address))
+				continue;
+			char label[128];
+			std::snprintf(label, sizeof label, loc::tr(looking ? "Use %s (%s) instead" : "%s (%s)"), found.name, found.address);
+			choices.push_back({ label, found.address });
+		}
+		return choices;
+	}
+
+	void KeepLightSync()
+	{
+		if (CalCtx.lightSync.unsaved)
+			SaveLightSync(CalCtx.lightSync);
+		ApplySoon();
+	}
+
+	enum class Task { None, FindHeadset, Install, Open };
+
+	struct Guide
+	{
+		std::vector<const char*> topics;
+		size_t step = 0;
+		std::string hint;
+		const char* action = nullptr;
+		Task task = Task::None;
+		bool skippable = false;
+
+		bool finished() const { return step == topics.size(); }
+	};
+
+	std::string Lines(const char* first, const char* second)
+	{
+		std::string text = loc::tr(first);
+		if (second && *second)
+			text += std::string("\n") + loc::tr(second);
+		return text;
+	}
+
+	Guide BuildGuide(const setup::Status& now, const setup::Headset* headset, bool pimax, bool installed)
+	{
+		const LightSync& light = CalCtx.lightSync;
+		const auto& st = light.status;
+		const LightText text = DescribeLightSync();
+		const bool steam = vr::VRSystem() != nullptr, connected = light.connected();
+		const bool ready = steam && DriverConnected() && light.known && st.listening && !st.failed && !st.otherAligner && !light.stalled;
+		const bool different = ready && st.link == LightSync::VersionMismatch;
+		const bool found = ready && (connected || st.found > 0 || st.link == LightSync::Connecting || st.link == LightSync::Pairing);
+		const bool aligned = connected && (!light.active || st.state == LightSync::Aligned || st.state == LightSync::Holding);
+
+		Guide guide;
+		if (pimax)
+		{
+			const bool cameras = connected && (!light.active || st.cameraState == LightSync::CamerasRunning);
+			guide.topics = { "Start Pimax Play and SteamVR", "Allow the cameras", "Look around the room" };
+			guide.step = !ready || !st.local ? 0 : !cameras ? 1 : !aligned ? 2 : 3;
+			if (guide.step == 0 && !steam)
+				guide.hint = Lines("Start Pimax Play first, then SteamVR.", "Light Sync only works while SteamVR is running");
+			else if (guide.step == 0 && ready)
+				guide.hint = loc::tr("SteamVR does not see a Pimax Dream Air yet. Connect it, start Pimax Play and restart SteamVR.");
+			else if (guide.step == 1)
+				guide.hint = Lines("Starting the headset cameras", "If this takes longer, open Privacy & security > Camera in the Windows settings and allow desktop apps to use the camera.");
+			else if (!guide.finished())
+				guide.hint = Lines(text.headline, text.detail.c_str());
+			return guide;
+		}
+
+		guide.topics = { "Install the app on your headset", "Start SteamVR", "Start the app on your headset", "Pair headset", "Look around the room" };
+		const bool missing = headset ? NeedsSetup(*headset) : different || !(light.paired || found || installed);
+		guide.step = missing ? 0 : !ready ? 1 : !found ? 2 : !connected ? 3 : !aligned ? 4 : 5;
+		switch (guide.step)
+		{
+		case 0:
+			if (headset)
+			{
+				const bool first = headset->root && headset->app == setup::App::Missing && now.doing == setup::Doing::Nothing;
+				guide.hint = loc::tr(first ? "Your headset is ready for the SpaceSync app." : DescribeApp(now, *headset).detail);
+				guide.action = headset->app == setup::App::Missing ? "Install" : "Update";
+				guide.task = Task::Install;
+				break;
+			}
+			if (now.found == setup::Found::Nothing)
+				guide.hint = Lines("Connect your headset with a USB cable and allow USB debugging.",
+					"No cable? Open Wireless debugging in the developer settings of the headset and tap Pair device with pairing code.");
+			else if (now.found == setup::Found::NoAdb && now.doing == setup::Doing::Nothing)
+				guide.hint = loc::tr(DescribeSearch(now).detail);
+			else
+			{
+				const SetupText search = DescribeSearch(now);
+				guide.hint = Lines(search.headline, search.detail);
+			}
+			if (different)
+				guide.hint = std::string(loc::tr("SpaceSync on the headset has a different version")) + "\n" + guide.hint;
+			if (now.found == setup::Found::NoAdb)
+			{
+				guide.action = "Find headset";
+				guide.task = Task::FindHeadset;
+			}
+			guide.skippable = !different;
+			break;
+		case 1:
+			guide.hint = steam ? Lines(text.headline, text.detail.c_str())
+				: Lines("Put the headset on, connect it to this PC, for example with Virtual Desktop, and start SteamVR.", "Light Sync only works while SteamVR is running");
+			break;
+		case 2:
+			guide.hint = light.paired
+				? Lines("Turn it on and wait a moment, it connects on its own", "If nothing happens, open the SpaceSync app on the headset and press Start. Headset and PC have to be in the same network.")
+				: Lines("Put the headset on, open the SpaceSync app and press Start. Allow root access when it asks.", "Headset and PC have to be in the same network.");
+			if (headset)
+			{
+				guide.action = "Open app";
+				guide.task = Task::Open;
+			}
+			break;
+		case 3:
+		{
+			if (st.link == LightSync::Pairing)
+				guide.hint = loc::tr("Compare the code and confirm it on your headset");
+			else if (!HeadsetChoices().empty())
+				guide.hint = Lines("Several headsets found", "Choose yours");
+			else if (st.link == LightSync::Searching && st.found > 0 && !st.headsets[0].paired)
+				guide.hint = std::string(st.headsets[0].name) + ": " + loc::tr("open the SpaceSync app, tap Choose PC and pick this PC");
+			else
+				guide.hint = loc::tr("Connecting to your headset");
+			break;
+		}
+		case 4:
+			guide.hint = Lines(text.headline, text.detail.c_str());
+			break;
+		default:
+			break;
+		}
+		return guide;
 	}
 
 	struct Flow
@@ -493,6 +648,7 @@ UserInterface::WindowAction UserInterface::Render()
 	Status status = BuildStatus(state);
 	if (editView_ && CalCtx.lightSync.active)
 		LeaveEdit(false);
+	OfferSetup();
 
 	ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 	ImGui::SetNextWindowSize(io.DisplaySize);
@@ -511,14 +667,14 @@ UserInterface::WindowAction UserInterface::Render()
 		action = RenderHeader();
 		const float below = RenderTabs(sHeaderHeight), top = std::floor(below);
 
-		const Type credit = Text(F.medium, Container() <= 960.0f ? 0.69f : 0.76f);
-		const float creditWidth = W - 2.0f * Gutter() - Width(Mono(0.79f), kVersionLabel) - rem(1.0f);
+		const Type credit = Text(F.medium, Container() <= 720.0f ? 0.82f : 0.88f);
+		const float creditWidth = W - 2.0f * Gutter() - Width(Mono(0.88f), kVersionLabel) - rem(1.0f);
 		const float footer = Wrap(credit, kCreditLine, creditWidth).height + 2.0f * rem(0.62f);
 		contentHeight_ = std::max(1.0f, H - footer - below);
 		const float visible = std::max(1.0f, Snap(H - footer) - top);
 
 		ImGui::SetCursorPos(ImVec2(0.0f, top));
-		ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, px(10.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, px(8.0f));
 		if (ImGui::BeginChild("content", ImVec2(W, visible),ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse))
 		{
 			const float current = ImGui::GetScrollY();
@@ -531,7 +687,7 @@ UserInterface::WindowAction UserInterface::Render()
 
 			const float maxScroll = ImGui::GetScrollMaxY();
 			if (tab_ != Tab::Preview && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0.0f)
-				scrollTarget_ -= io.MouseWheel * px(110.0f);
+				scrollTarget_ -= io.MouseWheel * px(84.0f);
 			scrollTarget_ = std::min(maxScroll, std::max(0.0f, scrollTarget_));
 			const float blend = 1.0f - std::exp(-io.DeltaTime / 0.055f);
 			const float next = current + (scrollTarget_ - current) * blend;
@@ -545,11 +701,20 @@ UserInterface::WindowAction UserInterface::Render()
 			switch (tab_)
 			{
 			case Tab::Calibration:
-				bottom = editView_ ? RenderEdit(pos, width, status) : RenderCalibration(pos, width, status);
+				if (editView_)
+					bottom = RenderEdit(pos, width, status);
+				else
+				{
+					ImVec2 from = pos;
+					if (CalCtx.lightSync.waiting())
+						from.y = RenderLightSyncNotice(pos, width) + Space();
+					contentHeight_ -= from.y - pos.y;
+					bottom = RenderCalibration(from, width, status);
+				}
 				break;
 			case Tab::Preview:
 			{
-				const float height = std::max(px(240.0f), contentHeight_ - 2.0f * Space());
+				const float height = std::max(px(180.0f), contentHeight_ - 2.0f * Space());
 				ImGui::SetCursorScreenPos(pos);
 				preview_.Render(ImVec2(width, height));
 				bottom = pos.y + height;
@@ -594,15 +759,15 @@ UserInterface::WindowAction UserInterface::RenderHeader()
 	static const char* const names[4] = { "English", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E", "\xE4\xB8\xAD\xE6\x96\x87", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4" };
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	const float W = ImGui::GetIO().DisplaySize.x;
-	const bool tight = Container() <= 1150.0f;
-	const float height = rem(4.43f) + px(8.0f);
+	const bool tight = Container() <= 860.0f;
+	const float height = rem(4.43f) + px(6.0f);
 	sHeaderHeight = height;
 
 	float x = Gutter();
-	const float logo = px(36.0f);
+	const float logo = px(27.0f);
 	Logo(dl, ImVec2(x, (height - logo * 50.0f / 88.0f) * 0.5f), logo);
 	x += logo;
-	if (Container() > 700.0f)
+	if (Container() > 525.0f)
 	{
 		const Type word = Text(F.bold, 1.38f, -0.045f);
 		x += rem(0.75f);
@@ -613,7 +778,7 @@ UserInterface::WindowAction UserInterface::RenderHeader()
 	}
 
 	x += tight ? rem(0.85f) : rem(2.0f);
-	dl->AddRectFilled(ImVec2(Snap(x), Snap((height - px(30.0f)) * 0.5f)), ImVec2(Snap(x) + Hair(), Snap((height + px(30.0f)) * 0.5f)), Col(P.edge));
+	dl->AddRectFilled(ImVec2(Snap(x), Snap((height - px(22.0f)) * 0.5f)), ImVec2(Snap(x) + Hair(), Snap((height + px(22.0f)) * 0.5f)), Col(P.edge));
 	x += tight ? rem(0.9f) : rem(1.6f);
 
 	const Type type = Text(F.medium, 0.88f);
@@ -623,7 +788,7 @@ UserInterface::WindowAction UserInterface::RenderHeader()
 	{
 		const float w = Width(type, names[i]);
 		const bool active = (int)loc::Current() == i;
-		const Touch touch = Hit(names[i], ImVec2(x - gap * 0.5f, (height - px(34.0f)) * 0.5f), ImVec2(x + w + gap * 0.5f, (height + px(34.0f)) * 0.5f));
+		const Touch touch = Hit(names[i], ImVec2(x - gap * 0.5f, (height - px(26.0f)) * 0.5f), ImVec2(x + w + gap * 0.5f, (height + px(26.0f)) * 0.5f));
 		Put(dl, type, ImVec2(x, (height - type.line) * 0.5f), active || touch.hovered ? P.white : P.dim, names[i]);
 		if (touch.clicked && !active)
 		{
@@ -640,18 +805,18 @@ UserInterface::WindowAction UserInterface::RenderHeader()
 	if (overlayInput_)
 		return action;
 
-	const ImVec2 size(px(36.0f), px(34.0f));
+	const ImVec2 size(px(28.0f), px(26.0f));
 	const float top = (height - size.y) * 0.5f;
-	float left = W - Gutter() - 2.0f * size.x - px(4.0f) + px(8.0f);
-	sButtonZoneMinX = left - px(4.0f);
+	float left = W - Gutter() - 2.0f * size.x - px(3.0f) + px(6.0f);
+	sButtonZoneMinX = left - px(3.0f);
 	for (int i = 0; i < 2; i++)
 	{
 		const ImVec2 a(left, top), b(left + size.x, top + size.y);
 		const Touch touch = Hit(i == 0 ? "##minimize" : "##close", a, b);
 		if (touch.hovered)
-			Box(dl, a, b, i == 0 ? P.buttonHover : P.danger, None, px(6.0f));
+			Box(dl, a, b, i == 0 ? P.buttonHover : P.danger, None, px(4.5f));
 		const ImVec2 c(Snap((a.x + b.x) * 0.5f) + 0.5f, Snap((a.y + b.y) * 0.5f) + 0.5f);
-		const float arm = px(5.0f), thick = std::max(1.0f, px(1.2f));
+		const float arm = px(4.0f), thick = std::max(1.0f, px(1.1f));
 		const ImU32 col = Col(touch.hovered ? P.white : P.mute);
 		if (i == 0)
 			dl->AddLine(ImVec2(c.x - arm, c.y), ImVec2(c.x + arm, c.y), col, thick);
@@ -662,7 +827,7 @@ UserInterface::WindowAction UserInterface::RenderHeader()
 		}
 		if (touch.clicked)
 			action = i == 0 ? WindowAction::Minimize : WindowAction::Close;
-		left += size.x + px(4.0f);
+		left += size.x + px(3.0f);
 	}
 	return action;
 }
@@ -675,22 +840,29 @@ float UserInterface::RenderTabs(float y)
 	const float height = rem(3.4f);
 
 	float room = right - left;
-	if (Container() > 960.0f)
-	{
-		const Type type = Text(F.medium, 0.84f);
-		const char* text = vr::VRSystem() ? "SteamVR Running" : "SteamVR Not Running";
-		const float w = Width(type, text);
-		Put(dl, type, ImVec2(right - w, y + (height - type.line) * 0.5f), P.mute, text);
-		room -= w + rem(1.0f);
-	}
-
 	Type type = Text(F.semibold, 1.0f);
-	float gap = vw(3.0f, 20.0f, 60.0f), sum = 0.0f;
+	float gap = vw(2.25f, 15.0f, 45.0f), sum = 0.0f;
 	for (const char* name : names)
 		sum += Width(type, name);
+
+	const bool running = vr::VRSystem() != nullptr;
+	const Type small = Text(F.medium, 0.9f);
+	const char* text = running ? "SteamVR Running" : "SteamVR Not Running";
+	const float dot = rem(0.55f), between = rem(0.55f), side = rem(0.85f);
+	const float badge = Width(small, text) + dot + between + 2.0f * side;
+	if (sum + 4.0f * px(12.0f) + rem(1.0f) + badge <= room)
+	{
+		const float h = small.line + rem(0.55f);
+		const ImVec2 a(Snap(right - badge), Snap(y + (height - h) * 0.5f)), b(Snap(right), Snap(y + (height + h) * 0.5f));
+		Box(dl, a, b, P.button, P.buttonEdge, px(4.0f));
+		dl->AddCircleFilled(ImVec2(a.x + side + dot * 0.5f, (a.y + b.y) * 0.5f), dot * 0.5f, Col(running ? P.dotGood : P.dotBad));
+		Put(dl, small, ImVec2(a.x + side + dot + between, (a.y + b.y - small.line) * 0.5f), running ? P.ink : P.mute, text);
+		room -= badge + rem(1.0f);
+	}
+
 	if (sum + 4.0f * gap > room)
 	{
-		gap = std::max(px(10.0f), (room - sum) / 4.0f);
+		gap = std::max(px(8.0f), (room - sum) / 4.0f);
 		if (sum + 4.0f * gap > room)
 			type = Sized(F.semibold, type.em * (room - 4.0f * gap) / sum);
 	}
@@ -705,11 +877,11 @@ float UserInterface::RenderTabs(float y)
 		Put(dl, type, ImVec2(x, y + (height - type.line) * 0.5f), active || touch.hovered ? P.white : P.mute, names[i]);
 		if (active)
 		{
-			const ImVec2 a(Snap(x), Snap(y + height) - Snap(px(3.0f))), b(Snap(x + w), Snap(y + height));
+			const ImVec2 a(Snap(x), Snap(y + height) - Snap(px(2.0f))), b(Snap(x + w), Snap(y + height));
 			if (i == 0)
-				GradientBox(dl, a, b, px(1.5f), 90.0f, { { 0.0f, 0xffa19d }, { 0.5f, 0xe8c9f5 }, { 1.0f, 0x9480f0 } });
+				GradientBox(dl, a, b, px(1.0f), 90.0f, { { 0.0f, 0xffa19d }, { 0.5f, 0xe8c9f5 }, { 1.0f, 0x9480f0 } });
 			else
-				dl->AddRectFilled(a, b, Col(P.violet), px(1.5f));
+				dl->AddRectFilled(a, b, Col(P.violet), px(1.0f));
 		}
 		if (touch.clicked)
 			tab_ = (Tab)i;
@@ -722,8 +894,8 @@ void UserInterface::RenderFooter(float y, float height)
 {
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	const float right = ImGui::GetIO().DisplaySize.x - Gutter();
-	const Type credit = Text(F.medium, Container() <= 960.0f ? 0.69f : 0.76f);
-	const Type version = Mono(0.79f);
+	const Type credit = Text(F.medium, Container() <= 720.0f ? 0.82f : 0.88f);
+	const Type version = Mono(0.88f);
 	const float w = Width(version, kVersionLabel);
 	Put(dl, credit, ImVec2(Gutter(), y + rem(0.62f)), P.dim, Wrap(credit, kCreditLine, right - Gutter() - w - rem(1.0f)));
 	Put(dl, version, ImVec2(right - w, y + (height - version.line) * 0.5f), P.dim, kVersionLabel);
@@ -735,16 +907,16 @@ float UserInterface::RenderCalibration(ImVec2 pos, float width, const Status& st
 	LightSync& light = CalCtx.lightSync;
 	const bool calibrated = light.active ? status.ok : CalCtx.validProfile;
 	const bool vrReady = vr::VRSystem() != nullptr;
-	const bool stacked = Container() <= 680.0f, narrow = Container() <= 850.0f;
+	const bool stacked = Container() <= 510.0f, narrow = Container() <= 640.0f;
 	const float gap = Space(), radius = Radius();
 
 	Look look;
 	look.size = stacked ? 0.92f : 1.0f;
 	look.padX = stacked ? 0.6f : narrow ? 0.85f : 1.5f;
-	look.radius = 10.0f;
+	look.radius = 7.5f;
 	look.least = stacked ? 2.65f : 3.05f;
 
-	const float controlPad = stacked ? px(12.0f) : rem(1.35f);
+	const float controlPad = stacked ? px(9.0f) : rem(1.35f);
 	const float controlWidth = width - 2.0f * (controlPad + Hair());
 	int current = 0;
 	std::string picked;
@@ -762,22 +934,22 @@ float UserInterface::RenderCalibration(ImVec2 pos, float width, const Status& st
 		if (!entries[current].serial.empty() && entries[current].serial != entries[current].model)
 			picked += " \xC2\xB7 " + entries[current].serial;
 		const ImVec2 edit = ButtonSize("Edit Calibration", look);
-		const float wanted = Width(pickerType, picked.c_str()) + 2.0f * rem(look.padX) + rem(0.55f) + px(10.0f);
-		sizes = { edit, ImVec2(std::min(controlWidth, std::max(px(310.0f), wanted)), edit.y), ButtonSize("Remove Calibration", look) };
+		const float wanted = Width(pickerType, picked.c_str()) + 2.0f * rem(look.padX) + rem(0.55f) + px(8.0f);
+		sizes = { edit, ImVec2(std::min(controlWidth, std::max(px(235.0f), wanted)), edit.y), ButtonSize("Remove Calibration", look) };
 	}
-	const Flow flow = Arrange(sizes, controlWidth, narrow ? px(8.0f) : rem(1.0f), true);
+	const Flow flow = Arrange(sizes, controlWidth, narrow ? px(6.0f) : rem(1.0f), true);
 	const float controls = flow.height + 2.0f * (controlPad + Hair());
 
 	const float heroWidth = stacked ? width : (width - gap) * (narrow ? 1.4f / 2.4f : 1.8f / 2.8f);
 	const float sideWidth = stacked ? width : width - gap - heroWidth;
 
-	const float sidePad = (stacked ? px(19.0f) : vw(2.6f, 22.0f, 58.0f)) + Hair();
+	const float sidePad = (stacked ? px(14.0f) : vw(1.95f, 16.0f, 44.0f)) + Hair();
 	const float sideInner = sideWidth - 2.0f * sidePad;
 	const Type top = Sized(F.mono, rem(0.98f), 0.1f, 1.32f);
-	const Type name = Sized(F.bold, cq(3.2f, 28.0f, 67.0f), -0.045f, 1.15f);
+	const Type name = Sized(F.bold, cq(2.4f, 20.0f, 50.0f), -0.045f, 1.15f);
 	const Type headline = Text(F.semibold, 1.16f);
 	const Type small = Small();
-	const float logoWidth = stacked ? px(43.0f) : vw(5.0f, 52.0f, 110.0f);
+	const float logoWidth = stacked ? px(32.0f) : vw(3.75f, 39.0f, 82.0f);
 	const float logoHeight = logoWidth * 50.0f / 88.0f;
 	const Block model = Wrap(name, status.hmd ? (status.hmd->model.empty() ? status.hmd->serial.c_str() : status.hmd->model.c_str()) : "not detected", sideInner);
 	const Block state = Wrap(headline, status.headline.c_str(), sideInner);
@@ -790,9 +962,9 @@ float UserInterface::RenderCalibration(ImVec2 pos, float width, const Status& st
 			CalCtx.driverStatus.tiltDeg, CalCtx.driverStatus.translationDeviationM * 100.0);
 		moved = Wrap(small, warn, sideInner);
 	}
-	const float nameGap = stacked ? px(8.0f) : rem(1.4f);
-	const float stateGap = stacked ? px(14.0f) : vh(4.2f, 22.0f, 76.0f);
-	const float statePad = stacked ? px(12.0f) : rem(1.65f);
+	const float nameGap = stacked ? px(6.0f) : rem(1.4f);
+	const float stateGap = stacked ? px(10.0f) : vh(3.2f, 16.0f, 57.0f);
+	const float statePad = stacked ? px(9.0f) : rem(1.65f);
 	float sideContent = logoHeight + nameGap + model.height + stateGap + Hair() + statePad + state.height;
 	if (detail.height > 0.0f)
 		sideContent += rem(0.55f) + detail.height;
@@ -801,8 +973,8 @@ float UserInterface::RenderCalibration(ImVec2 pos, float width, const Status& st
 
 	const float available = contentHeight_ - 2.0f * Space() - gap - controls;
 	const float sideNeeds = sideContent + 2.0f * sidePad;
-	const float sideHeight = stacked ? sideNeeds : std::max(std::max(px(262.0f), sideNeeds), available);
-	const float heroHeight = stacked ? std::max(px(190.0f), available - gap - sideNeeds) : sideHeight;
+	const float sideHeight = stacked ? sideNeeds : std::max(std::max(px(197.0f), sideNeeds), available);
+	const float heroHeight = stacked ? std::max(px(142.0f), available - gap - sideNeeds) : sideHeight;
 
 	const ImVec2 a(Snap(pos.x), Snap(pos.y)), b(Snap(pos.x + heroWidth), Snap(pos.y + heroHeight));
 	const Touch hero = Hit("##calibrate", a, b, vrReady && !light.active);
@@ -815,9 +987,9 @@ float UserInterface::RenderCalibration(ImVec2 pos, float width, const Status& st
 	Contours(dl, a, b, radius);
 	Box(dl, a, b, None, hero.hovered ? P.violet : P.heroEdge, radius);
 
-	const float heroPad = vw(4.0f, 24.0f, 90.0f) + Hair();
-	const Type title = Sized(F.bold, cq(5.25f, 36.0f, 114.0f), -0.058f, 1.09f);
-	const Type caption = Sized(F.medium, cq(1.45f, 16.0f, 30.0f));
+	const float heroPad = vw(3.0f, 18.0f, 68.0f) + Hair();
+	const Type title = Sized(F.bold, cq(3.95f, 27.0f, 86.0f), -0.058f, 1.09f);
+	const Type caption = Sized(F.medium, cq(1.1f, 12.0f, 23.0f));
 	const char* titleText = light.active ? DescribeLightSync().title : calibrated ? "Calibrated" : "Calibrate";
 	const char* captionText = light.active ? "Aligns by itself" : !vrReady ? "Start SteamVR to calibrate" : calibrated ? "Click to calibrate again" : "Click to start";
 	const Block big = Wrap(title, titleText, heroWidth - 2.0f * heroPad, true);
@@ -869,12 +1041,12 @@ float UserInterface::RenderCalibration(ImVec2 pos, float width, const Status& st
 		if (!vrReady)
 			PushOpacity(0.54f);
 		Box(dl, p, q, touch.hovered ? P.buttonHover : P.picker, P.buttonEdge, px(look.radius));
-		const float arrow = rem(0.55f) + px(8.0f);
+		const float arrow = rem(0.55f) + px(6.0f);
 		const std::string label = Shorten(pickerType, picked.c_str(), sizes[1].x - 2.0f * rem(0.6f) - arrow);
 		const float w = Width(pickerType, label.c_str());
 		const float x = p.x + (sizes[1].x - w - arrow) * 0.5f;
 		Put(dl, pickerType, ImVec2(x, p.y + (sizes[1].y - pickerType.line) * 0.5f), P.violet, label.c_str());
-		Chevron(dl, ImVec2(x + w + rem(0.55f) + px(3.5f), (p.y + q.y) * 0.5f), Col(P.violet));
+		Chevron(dl, ImVec2(x + w + rem(0.55f) + px(2.6f), (p.y + q.y) * 0.5f), Col(P.violet));
 		if (!vrReady)
 			PopOpacity();
 		if (touch.clicked)
@@ -901,9 +1073,9 @@ float UserInterface::RenderEdit(ImVec2 pos, float width, const Status& status)
 	dl->ChannelsSplit(2);
 	dl->ChannelsSetCurrent(1);
 
-	const float pad = vw(2.1f, 16.0f, 36.0f) + Hair();
+	const float pad = vw(1.6f, 12.0f, 27.0f) + Hair();
 	const float x = pos.x + pad, inner = width - 2.0f * pad;
-	const float gap = Container() <= 620.0f ? rem(1.0f) : rem(1.45f);
+	const float gap = Container() <= 465.0f ? rem(1.0f) : rem(1.45f);
 	float y = pos.y + pad;
 
 	const Type line = Text(F.medium, 0.98f, 0.0f, 1.4f), code = Mono(0.95f);
@@ -965,7 +1137,7 @@ float UserInterface::RenderEdit(ImVec2 pos, float width, const Status& status)
 			"Greyed out fields do nothing in HMD Driven mode: the runtime alignment measures yaw and position against your head every frame and undoes those edits within a few seconds. Switch to Lighthouse Driven to use them.") + gap;
 
 	const Eigen::Vector3d rotationBefore = CalCtx.calibratedRotation;
-	const int columns = Container() <= 620.0f ? 1 : Container() <= 900.0f ? 2 : 3;
+	const int columns = Container() <= 465.0f ? 1 : Container() <= 675.0f ? 2 : 3;
 	const float gapX = columns == 3 ? rem(1.5f) : rem(1.0f), gapY = columns == 3 ? rem(1.15f) : rem(1.0f);
 	const float column = (inner - gapX * (float)(columns - 1)) / (float)columns;
 	const Type label = Text(F.semibold, 0.95f), value = Mono(0.9f);
@@ -990,7 +1162,7 @@ float UserInterface::RenderEdit(ImVec2 pos, float width, const Status& status)
 		{
 			const ImVec2 a(buttons + (float)k * (box + tie), top), b(a.x + box, a.y + box);
 			const Touch touch = Hit(k == 0 ? "##less" : "##more", a, b, live);
-			Box(dl, a, b, touch.hovered ? P.buttonHover : P.button, P.buttonEdge, px(8.0f));
+			Box(dl, a, b, touch.hovered ? P.buttonHover : P.button, P.buttonEdge, px(6.0f));
 			const float thick = std::max(1.0f, Snap(rem(0.12f))), even = std::fmod(thick, 2.0f) * 0.5f, arm = Snap(rem(0.24f)) + even;
 			const ImVec2 c(Snap((a.x + b.x) * 0.5f) + even, Snap((a.y + b.y) * 0.5f) + even);
 			dl->AddRectFilled(ImVec2(c.x - arm, c.y - thick * 0.5f), ImVec2(c.x + arm, c.y + thick * 0.5f), Col(P.ink));
@@ -1230,12 +1402,12 @@ float UserInterface::RenderLighthouse(ImVec2 pos, float width)
 	}
 
 	static const Picture body("Basestation 2.0.png"), on("Basestation 2.0 On Layer.png"), standby("Basestation 2.0 Standby Layer.png");
-	const bool tight = Container() <= 1150.0f;
-	const float pad = (Container() <= 700.0f ? px(14.0f) : vw(1.8f, 18.0f, 40.0f)) + Hair();
-	const int columns = Container() <= 960.0f ? 1 : 2;
+	const bool tight = Container() <= 860.0f;
+	const float pad = (Container() <= 525.0f ? px(10.0f) : vw(1.35f, 13.0f, 30.0f)) + Hair();
+	const int columns = Container() <= 720.0f ? 1 : 2;
 	const float card = (width - between * (float)(columns - 1)) / (float)columns;
-	const float picture = vw(6.1f, 60.0f, 125.0f);
-	const float lead = picture + (tight ? px(12.0f) : rem(1.25f));
+	const float picture = vw(4.6f, 45.0f, 94.0f);
+	const float lead = picture + (tight ? px(9.0f) : rem(1.25f));
 	const float inner = card - 2.0f * pad - lead;
 
 	Look small;
@@ -1250,7 +1422,7 @@ float UserInterface::RenderLighthouse(ImVec2 pos, float width)
 	const Flow row = Arrange(buttons, inner, rem(0.58f));
 
 	struct Entry { Flow names; std::vector<ImVec2> sizes; Block error; float height; const char* state; unsigned color; char signal[24]; };
-	const Type nameType = Text(F.bold, 1.07f, -0.02f), stateType = Text(F.medium, 0.93f), monoType = Mono(0.86f);
+	const Type nameType = Text(F.bold, 1.07f, -0.02f), stateType = Text(F.medium, 0.93f), monoType = Mono(0.9f);
 	std::vector<Entry> entries;
 	for (const auto& s : stations)
 	{
@@ -1363,17 +1535,24 @@ float UserInterface::RenderMethods(ImVec2 pos, float width)
 
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	LightSync& light = CalCtx.lightSync;
-	const bool active[4] = {
-		!light.active && CalCtx.followSlamHmd && !CalCtx.noHeadTracker,
-		!light.active && !CalCtx.followSlamHmd,
-		!light.active && CalCtx.followSlamHmd && CalCtx.noHeadTracker,
-		light.active,
+	const bool waiting = light.waiting();
+	const int method = !CalCtx.followSlamHmd ? 1 : CalCtx.noHeadTracker ? 2 : 0;
+	const int chosen = light.active || waiting ? 3 : method;
+	auto tag = [&](int i) -> std::pair<const char*, unsigned>
+	{
+		if (light.active && i != 3)
+			return { "Using Light Sync", P.mute };
+		if (waiting && i == 3)
+			return { DescribeLightSync().headline, P.warn };
+		if (waiting && i == method && CalCtx.validProfile)
+			return { "In use until Light Sync is ready", P.violet };
+		return { methods[i].tag, methods[i].color };
 	};
 
 	const float between = rem(1.0f);
-	const int columns = Container() <= 700.0f ? 1 : 2;
+	const int columns = Container() <= 525.0f ? 1 : 2;
 	const float card = (width - between * (float)(columns - 1)) / (float)columns;
-	const float pad = (columns == 1 ? px(14.0f) : vw(1.8f, 18.0f, 40.0f)) + Hair();
+	const float pad = (columns == 1 ? px(10.0f) : vw(1.35f, 13.0f, 30.0f)) + Hair();
 	const float lead = rem(2.12f);
 	const float inner = card - 2.0f * pad - lead;
 	const Type strong = Strong(), small = Small();
@@ -1385,7 +1564,7 @@ float UserInterface::RenderMethods(ImVec2 pos, float width)
 	{
 		Body body;
 		body.name = Wrap(strong, methods[i].name, inner);
-		body.tag = Wrap(small, light.active && i != 3 ? "Using Light Sync" : methods[i].tag, inner);
+		body.tag = Wrap(small, tag(i).first, inner);
 		body.hint = Wrap(small, methods[i].hint, inner);
 		body.needs = Wrap(small, methods[i].needs, inner);
 		body.height = body.name.height + gap + body.tag.height + gap + body.hint.height + gap + rem(0.35f) + Hair() + rem(0.6f) + body.needs.height;
@@ -1405,18 +1584,18 @@ float UserInterface::RenderMethods(ImVec2 pos, float width)
 			const bool blocked = light.active && i != 3;
 			const ImVec2 a(pos.x + (float)(i - first) * (card + between), y), b(a.x + card, a.y + height);
 			const Touch touch = Hit(methods[i].name, a, b, !blocked);
-			if (touch.clicked && !active[i])
+			if (touch.clicked && (i != chosen || waiting))
 				clicked = i;
 			if (blocked)
 				PushOpacity(0.54f);
-			Box(dl, a, b, touch.hovered ? P.buttonHover : active[i] ? P.method : P.tile, active[i] ? P.methodEdge : P.edge, Radius());
+			Box(dl, a, b, touch.hovered ? P.buttonHover : i == chosen ? P.method : P.tile, i == chosen ? P.methodEdge : P.edge, Radius());
 			const ImVec2 corner(a.x + pad, a.y + pad);
-			Radio(dl, ImVec2(corner.x + rem(0.56f), corner.y + rem(0.74f)), active[i]);
+			Radio(dl, ImVec2(corner.x + rem(0.56f), corner.y + rem(0.74f)), i == chosen);
 			const float x = corner.x + lead;
 			float at = corner.y;
 			Put(dl, strong, ImVec2(x, at), P.ink, bodies[i].name);
 			at += bodies[i].name.height + gap;
-			Put(dl, small, ImVec2(x, at), blocked ? P.mute : methods[i].color, bodies[i].tag);
+			Put(dl, small, ImVec2(x, at), tag(i).second, bodies[i].tag);
 			at += bodies[i].tag.height + gap;
 			Put(dl, small, ImVec2(x, at), P.mute, bodies[i].hint);
 			at += bodies[i].hint.height + gap + rem(0.35f);
@@ -1432,16 +1611,66 @@ float UserInterface::RenderMethods(ImVec2 pos, float width)
 	if (clicked == 3)
 	{
 		light.turnOn();
-		ApplySoon();
+		KeepLightSync();
+		if (!light.active)
+			OpenSetup();
 	}
 	else if (clicked >= 0)
 	{
+		if (waiting)
+		{
+			light.turnOff();
+			KeepLightSync();
+		}
 		CalCtx.followSlamHmd = clicked != 1;
 		CalCtx.noHeadTracker = clicked == 2;
 		if (CalCtx.validProfile)
 			SaveProfile(CalCtx);
 	}
 	return y - between;
+}
+
+void UserInterface::OpenSetup()
+{
+	setupOpen_ = setupOffered_ = true;
+}
+
+void UserInterface::OfferSetup()
+{
+	const LightSync& light = CalCtx.lightSync;
+	if (setupOffered_ || !vr::VRSystem() || !light.known)
+		return;
+	if (!light.waiting() || light.paired || light.connected())
+	{
+		setupOffered_ = true;
+		return;
+	}
+	const double now = ImGui::GetTime();
+	if (setupSince_ <= 0.0)
+		setupSince_ = now;
+	if (light.status.listening && now - setupSince_ > 3.0 && !pickerOpen_ && !removeOpen_ && !stopOpen_ && !aboutOpen_ && !wizardOpen_ && !closing_)
+		OpenSetup();
+}
+
+float UserInterface::RenderLightSyncNotice(ImVec2 pos, float width)
+{
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	const LightText text = DescribeLightSync();
+	std::string headline = loc::tr(text.headline);
+	if (headline.find("Light Sync") == std::string::npos)
+		headline = "Light Sync \xC2\xB7 " + headline;
+	const float lead = rem(1.25f);
+	const ImVec2 button = ButtonSize("Show steps");
+	Panel panel(pos, width, P.card);
+	const Copy copy = MakeCopy(headline.c_str(), text.detail.c_str(), panel.Inner() - lead - button.x - rem(1.0f));
+	const float height = std::max(copy.height, button.y);
+	const Panel::Row at = panel.Add("##notice", height);
+	const float y = at.pos.y + (height - copy.height) * 0.5f;
+	dl->AddCircleFilled(ImVec2(at.pos.x + rem(0.25f), y + rem(0.75f)), rem(0.25f), Col(text.color == P.bad ? P.dotBad : P.warn));
+	PutCopy(dl, copy, ImVec2(at.pos.x + lead, y));
+	if (Button("Show steps", ImVec2(at.pos.x + at.width - button.x, at.pos.y + (height - button.y) * 0.5f)))
+		OpenSetup();
+	return panel.End();
 }
 
 float UserInterface::RenderLightSync(ImVec2 pos, float width)
@@ -1451,10 +1680,8 @@ float UserInterface::RenderLightSync(ImVec2 pos, float width)
 	const auto& st = light.status;
 	const LightText text = DescribeLightSync();
 	const bool local = light.known && st.local;
-	const bool connected = light.connected();
+	const bool connected = light.connected(), waiting = light.waiting();
 	const bool pairing = light.known && st.link == LightSync::Pairing && st.code[0];
-	const bool looking = connected && st.state == LightSync::LookingForStations;
-	const bool choose = light.known && st.found > 1 && (st.link == LightSync::Searching || looking);
 
 	Panel panel(pos, width);
 	const float lead = rem(1.25f), between = rem(1.0f);
@@ -1470,7 +1697,7 @@ float UserInterface::RenderLightSync(ImVec2 pos, float width)
 		}
 		const Type mono = Mono(1.6f);
 		const float codeWidth = code ? Width(mono, code) + between : 0.0f;
-		const bool below = panel.Inner() - lead - buttons - codeWidth < px(190.0f);
+		const bool below = panel.Inner() - lead - buttons - codeWidth < px(142.0f);
 		const Copy copy = MakeCopy(headline, detail, below ? panel.Inner() - lead : panel.Inner() - lead - buttons - codeWidth);
 		const Flow flow = Arrange(sizes, panel.Inner(), between);
 		const float side = std::max(flow.height, code ? mono.line : 0.0f);
@@ -1503,44 +1730,35 @@ float UserInterface::RenderLightSync(ImVec2 pos, float width)
 		return clicked;
 	};
 
+	enum class Act { Steps, Stop, Forget };
 	std::vector<const char*> buttons;
-	const bool canTurnOff = light.active || !light.paired;
-	if (canTurnOff)
-		buttons.push_back(light.active ? "Turn off" : "Cancel");
-	if (light.paired)
-		buttons.push_back("Forget headset");
+	std::vector<Act> acts;
+	auto offer = [&](Act act, const char* label) { acts.push_back(act); buttons.push_back(label); };
+	if (waiting)
+		offer(Act::Steps, "Show steps");
+	if (light.active || waiting || !light.paired)
+		offer(Act::Stop, light.active || light.paired ? "Turn off" : "Cancel");
+	if (light.paired && light.known)
+		offer(Act::Forget, "Forget headset");
 	char code[16];
 	std::snprintf(code, sizeof code, "%.3s %.3s", st.code, st.code + 3);
 	const int clicked = row("##light", text.headline, text.detail.c_str(), text.color, pairing ? code : nullptr, buttons);
 
-	if (choose)
+	const std::vector<Choice> choices = HeadsetChoices();
+	if (!choices.empty())
 	{
-		std::vector<std::string> labels;
-		std::vector<std::string> addresses;
 		std::vector<ImVec2> sizes;
-		for (uint32_t i = 0; i < st.found && i < protocol::MaxLightSyncHeadsets; i++)
+		for (const Choice& choice : choices)
+			sizes.push_back(ButtonSize(choice.label.c_str()));
+		const Flow flow = Arrange(sizes, panel.Inner() - lead, rem(0.58f));
+		const Panel::Row at = panel.Add("##choose", flow.height);
+		for (size_t i = 0; i < choices.size(); i++)
 		{
-			const auto& found = st.headsets[i];
-			if (looking && !std::strcmp(found.address, st.address))
+			if (!Button(choices[i].label.c_str(), ImVec2(at.pos.x + lead, at.pos.y) + flow.at[i]))
 				continue;
-			char label[128];
-			std::snprintf(label, sizeof label, loc::tr(looking ? "Use %s (%s) instead" : "%s (%s)"), found.name, found.address);
-			labels.push_back(label);
-			addresses.push_back(found.address);
-			sizes.push_back(ButtonSize(label));
-		}
-		if (!labels.empty())
-		{
-			const Flow flow = Arrange(sizes, panel.Inner() - lead, rem(0.58f));
-			const Panel::Row at = panel.Add("##choose", flow.height);
-			for (size_t i = 0; i < labels.size(); i++)
-			{
-				if (!Button(labels[i].c_str(), ImVec2(at.pos.x + lead, at.pos.y) + flow.at[i]))
-					continue;
-				light.address = addresses[i];
-				light.command = protocol::LightSyncConnect;
-				ApplySoon();
-			}
+			light.address = choices[i].address;
+			light.command = protocol::LightSyncConnect;
+			ApplySoon();
 		}
 	}
 
@@ -1552,17 +1770,14 @@ float UserInterface::RenderLightSync(ImVec2 pos, float width)
 			setup::Look(connected ? 60 : 5);
 		const setup::Status now = setup::Now();
 		const setup::Headset* headset = HeadsetToSetUp(now, setupTarget_);
-		SetupText line = { "Headset", light.paired ? "Paired" : "Not paired", light.paired ? P.violet : P.mute };
-		if (headset && (!connected || NeedsSetup(*headset)))
-			line = DescribeApp(now, *headset);
-		else if (connected)
-			line.headline = st.name;
-		else if (!light.paired || st.link == LightSync::VersionMismatch)
-			line = DescribeSearch(now);
-		else if (st.name[0])
-			line.headline = st.name;
-		if (row("##headset", line.headline, line.detail, line.color, nullptr, { "Headset setup" }) == 0)
-			setupOpen_ = true;
+		if (connected || (headset && NeedsSetup(*headset)))
+		{
+			SetupText line = { st.name, "Paired", P.violet };
+			if (headset && NeedsSetup(*headset))
+				line = DescribeApp(now, *headset);
+			if (row("##headset", line.headline, line.detail, line.color, nullptr, { "Headset setup" }) == 0)
+				OpenSetup();
+		}
 		if (now.problem != setup::Problem::None)
 		{
 			const SetupText problem = DescribeProblem(now);
@@ -1572,16 +1787,15 @@ float UserInterface::RenderLightSync(ImVec2 pos, float width)
 
 	if (clicked >= 0)
 	{
-		if (canTurnOff && clicked == 0)
-		{
-			if (light.active)
-				stopOpen_ = true;
-			else
-				light.turnOff();
-		}
-		else
+		if (acts[clicked] == Act::Steps)
+			OpenSetup();
+		else if (acts[clicked] == Act::Forget)
 			light.forget();
-		ApplySoon();
+		else if (light.active)
+			stopOpen_ = true;
+		else
+			light.turnOff();
+		KeepLightSync();
 	}
 	return panel.End();
 }
@@ -1590,15 +1804,15 @@ float UserInterface::RenderSettings(ImVec2 pos, float width)
 {
 	LightSync& light = CalCtx.lightSync;
 	const Type heading = Heading();
-	float y = Paragraph(Body(), pos, width, P.warn, "NOTE: Most settings below require re-calibration to be applied") + px(16.0f);
+	float y = Paragraph(Body(), pos, width, P.warn, "NOTE: Most settings below require re-calibration to be applied") + px(12.0f);
 	Put(ImGui::GetWindowDrawList(), heading, ImVec2(pos.x, y), P.ink, "Tracking Method");
 	y = RenderMethods(ImVec2(pos.x, y + heading.line + rem(1.0f)), width);
 	if (light.enabled || light.active)
-		y = RenderLightSync(ImVec2(pos.x, y + px(14.0f)), width);
-	y += px(24.0f);
+		y = RenderLightSync(ImVec2(pos.x, y + rem(1.0f)), width);
+	y += px(14.0f);
 
-	const float between = px(20.0f);
-	const bool stacked = width < px(800.0f);
+	const float between = px(15.0f);
+	const bool stacked = width < px(600.0f);
 	const float column = stacked ? width : (width - between) * 0.5f;
 
 	float left = y;
@@ -1760,7 +1974,7 @@ float UserInterface::RenderSettings(ImVec2 pos, float width)
 
 namespace
 {
-	ImVec2 DialogPad() { return ImVec2(Container() <= 700.0f ? px(14.0f) : rem(1.35f), Container() <= 700.0f ? px(14.0f) : rem(1.15f)); }
+	ImVec2 DialogPad() { return ImVec2(Container() <= 525.0f ? px(10.0f) : rem(1.35f), Container() <= 525.0f ? px(10.0f) : rem(1.15f)); }
 
 	float DialogHead(const char* title, bool& open)
 	{
@@ -1872,7 +2086,7 @@ void UserInterface::RenderPicker()
 
 	int current = 0;
 	const std::vector<Candidate> entries = CollectCandidates(current);
-	const Type type = Text(F.semibold, 0.98f), serial = Mono(0.8f), note = Text(F.medium, 0.86f);
+	const Type type = Text(F.semibold, 0.98f), serial = Mono(0.88f), note = Text(F.medium, 0.92f);
 	const float row = rem(3.0f);
 	for (int i = 0; i < (int)entries.size(); i++)
 	{
@@ -1901,7 +2115,7 @@ void UserInterface::RenderPicker()
 		{
 			const float s = rem(0.3f);
 			const ImVec2 c(right - rem(0.42f), middle);
-			Stroke(dl, { ImVec2(c.x - s * 1.25f, c.y + s * 0.1f), ImVec2(c.x - s * 0.3f, c.y + s), ImVec2(c.x + s * 1.3f, c.y - s * 0.85f) }, Col(P.violet), std::max(1.0f, px(1.7f)), false, false);
+			Stroke(dl, { ImVec2(c.x - s * 1.25f, c.y + s * 0.1f), ImVec2(c.x - s * 0.3f, c.y + s), ImVec2(c.x + s * 1.3f, c.y - s * 0.85f) }, Col(P.violet), std::max(1.0f, px(1.4f)), false, false);
 			right -= rem(1.5f);
 		}
 		const char* extra = e.note ? e.note : e.serial != e.model ? e.serial.c_str() : "";
@@ -2080,75 +2294,41 @@ void UserInterface::RenderStop()
 	if (Confirm("##stop", stopOpen_, "Stop Light Sync?", "The headset cameras will stop tracking the base stations. You can start again at any time.", "Stop Light Sync"))
 	{
 		CalCtx.lightSync.turnOff();
-		ApplySoon();
+		KeepLightSync();
 	}
 }
 
 void UserInterface::RenderSetup()
 {
-	if (!BeginDialog("##setup", px(510.0f), setupOpen_))
+	if (!BeginDialog("##setup", px(400.0f), setupOpen_))
 		return;
 
-	const LightSync& light = CalCtx.lightSync;
+	LightSync& light = CalCtx.lightSync;
 	const auto& st = light.status;
 	setup::Look(5);
 	const setup::Status now = setup::Now();
 	const setup::Headset* headset = HeadsetToSetUp(now, setupTarget_);
 	const bool connected = light.connected(), idle = now.doing == setup::Doing::Nothing;
 	const bool pairing = light.known && st.link == LightSync::Pairing && st.code[0];
-	const auto* unknown = light.known ? HeadsetToPair(st) : nullptr;
-
-	int step = 0;
-	if (headset && NeedsSetup(*headset))
-		step = 1;
-	else if (connected)
-		step = 4;
-	else if (pairing || (headset && unknown))
-		step = 3;
-	else if (headset)
-		step = 2;
-
-	std::string hint;
-	const char* action = nullptr;
-	switch (step)
-	{
-	case 0:
-	{
-		const SetupText search = DescribeSearch(now);
-		if (now.found == setup::Found::Nothing)
-			hint = std::string(loc::tr("Connect your headset with a USB cable and allow USB debugging.")) + "\n"
-				+ loc::tr("No cable? Open Wireless debugging in the developer settings of the headset and tap Pair device with pairing code.");
-		else
-		{
-			hint = now.found == setup::Found::NoAdb && idle ? "" : loc::tr(search.headline);
-			if (*search.detail)
-				hint += (hint.empty() ? "" : "\n") + std::string(loc::tr(search.detail));
-		}
-		if (now.found == setup::Found::NoAdb)
-			action = "Find headset";
-		break;
-	}
-	case 1:
-		hint = headset->root && headset->app == setup::App::Missing && idle ? "Your headset is ready for the SpaceSync app." : DescribeApp(now, *headset).detail;
-		action = headset->app == setup::App::Missing ? "Install" : "Update";
-		break;
-	case 2:
-		hint = DescribeApp(now, *headset).detail;
-		action = "Open app";
-		break;
-	case 3:
-		hint = pairing ? std::string(loc::tr("Compare the code and confirm it on your headset")) : std::string(unknown->name) + ": " + loc::tr("open the SpaceSync app, tap Choose PC and pick this PC");
-		break;
-	default:
-		break;
-	}
+	const bool local = light.known && st.local;
+	const bool open = !local && !light.paired && !headset && !connected && !(light.known && st.found > 0);
+	const bool pimax = local || (open && setupPimax_);
+	const Guide guide = BuildGuide(now, headset, pimax, setupInstalled_);
 
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	const ImVec2 origin = ImGui::GetCursorScreenPos(), pad = DialogPad();
 	const float x = origin.x + Hair() + pad.x, inner = ImGui::GetWindowSize().x - 2.0f * (pad.x + Hair());
-	float y = DialogHead("Headset setup", setupOpen_) + pad.y;
+	float y = DialogHead("Set up Light Sync", setupOpen_) + pad.y;
 
-	if (now.headsets.size() > 1)
+	if (open)
+	{
+		static const char* const kinds[2] = { "Galaxy XR / Quest Pro", "Pimax Dream Air" };
+		const int clicked = Chips("##kinds", ImVec2(x, y), kinds, 2, pimax ? 1 : 0, Body());
+		if (clicked >= 0)
+			setupPimax_ = clicked == 1;
+		y += ChipsSize(kinds, 2, Body()).y;
+	}
+	else if (now.headsets.size() > 1)
 	{
 		std::vector<const char*> names;
 		int active = 0;
@@ -2171,10 +2351,10 @@ void UserInterface::RenderSetup()
 	else
 		y -= rem(1.1f);
 
-	static const char* const topics[4] = { "Find headset", "Install app", "Open app", "Pair headset" };
-	for (int i = 0; i < 4; i++)
+	const size_t appStep = pimax ? guide.topics.size() : 0, pairStep = pimax ? guide.topics.size() : 3;
+	for (size_t i = 0; i < guide.topics.size(); i++)
 	{
-		const bool current = i == step;
+		const bool current = i == guide.step;
 		if (i > 0)
 		{
 			dl->AddRectFilled(ImVec2(Snap(x), Snap(y)), ImVec2(Snap(x + inner), Snap(y) + Hair()), Col(P.line));
@@ -2183,21 +2363,21 @@ void UserInterface::RenderSetup()
 		y += rem(1.1f);
 		const char number[2] = { (char)('1' + i), 0 };
 		const float lead = rem(1.6f);
-		const Copy copy = MakeCopy(topics[i], current ? hint.c_str() : "", inner - lead);
-		const unsigned color = current ? P.violet : P.ink;
-		if (i < step)
+		const Copy copy = MakeCopy(guide.topics[i], current ? guide.hint.c_str() : "", inner - lead);
+		const unsigned color = current ? P.violet : i < guide.step ? P.ink : P.mute;
+		if (i < guide.step)
 		{
 			const float s = rem(0.22f);
 			const ImVec2 c(x + rem(0.3f), y + copy.height * 0.5f);
-			Stroke(dl, { ImVec2(c.x - s * 1.25f, c.y + s * 0.1f), ImVec2(c.x - s * 0.3f, c.y + s), ImVec2(c.x + s * 1.3f, c.y - s * 0.85f) }, Col(P.violet), std::max(1.0f, px(1.7f)), false, false);
+			Stroke(dl, { ImVec2(c.x - s * 1.25f, c.y + s * 0.1f), ImVec2(c.x - s * 0.3f, c.y + s), ImVec2(c.x + s * 1.3f, c.y - s * 0.85f) }, Col(P.violet), std::max(1.0f, px(1.4f)), false, false);
 		}
 		else
-			Put(dl, Body(), ImVec2(x, y + (copy.height - Body().line) * 0.5f), color, number);
+			Put(dl, Body(), ImVec2(x, y), color, number);
 		Put(dl, Strong(), ImVec2(x + lead, y), color, copy.label);
 		Put(dl, Small(), ImVec2(x + lead, y + copy.label.height + rem(0.25f)), P.mute, copy.hint);
 		y += copy.height;
 
-		if (current && i == 0 && !now.pairingAddress.empty())
+		if (current && i == appStep && !headset && !now.pairingAddress.empty())
 		{
 			const Type mono = Mono(1.0f);
 			const float height = ButtonSize("Pair").y;
@@ -2206,7 +2386,7 @@ void UserInterface::RenderSetup()
 			y += Small().line + rem(0.5f);
 			ImGui::PushFont(mono.font, ImGuiSize(mono));
 			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(rem(0.82f), (height - ImGui::GetFontSize()) * 0.5f));
-			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, px(8.0f));
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, px(6.0f));
 			ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, Hair());
 			ImGui::PushStyleColor(ImGuiCol_Border, ColV(P.edge));
 			ImGui::SetCursorScreenPos(ImVec2(x + lead, y));
@@ -2223,7 +2403,21 @@ void UserInterface::RenderSetup()
 			}
 			y += height;
 		}
-		if (current && i == 3 && pairing)
+		if (current && i == pairStep && !pairing)
+		{
+			for (const Choice& choice : HeadsetChoices())
+			{
+				y += rem(0.6f);
+				if (Button(choice.label.c_str(), ImVec2(x + lead, y)))
+				{
+					light.address = choice.address;
+					light.command = protocol::LightSyncConnect;
+					ApplySoon();
+				}
+				y += ButtonSize(choice.label.c_str()).y;
+			}
+		}
+		if (current && i == pairStep && pairing)
 		{
 			char code[16];
 			std::snprintf(code, sizeof code, "%.3s %.3s", st.code, st.code + 3);
@@ -2243,25 +2437,36 @@ void UserInterface::RenderSetup()
 		Put(dl, Small(), ImVec2(x, y + head.height), P.mute, detail);
 		y += head.height + detail.height;
 	}
+	if (guide.finished() && light.active)
+		y = Paragraph(Body(), ImVec2(x, y), inner, P.violet, "Light Sync is running. From now on it connects on its own.");
 	y += pad.y;
 
+	const bool abort = light.waiting() && !light.paired;
 	std::vector<std::pair<const char*, Kind>> buttons;
-	if (step == 4)
-		buttons.emplace_back("Done", Kind::Primary);
-	else
-		buttons.emplace_back("Cancel", Kind::Normal);
-	if (action)
-		buttons.emplace_back(action, Kind::Primary);
-	const int clicked = DialogFoot(y, buttons, idle || step == 4);
+	buttons.emplace_back(guide.finished() ? "Done" : abort ? "Cancel" : "Close", guide.finished() ? Kind::Primary : Kind::Normal);
+	if (guide.skippable)
+		buttons.emplace_back("Already installed", Kind::Normal);
+	if (guide.action)
+		buttons.emplace_back(guide.action, Kind::Primary);
+	const int clicked = DialogFoot(y, buttons, idle || guide.finished());
 	if (clicked == 0)
-		setupOpen_ = false;
-	else if (clicked == 1)
 	{
-		if (step == 0)
+		setupOpen_ = false;
+		if (!guide.finished() && abort)
+		{
+			light.turnOff();
+			KeepLightSync();
+		}
+	}
+	else if (clicked > 0 && guide.skippable && clicked == 1)
+		setupInstalled_ = true;
+	else if (clicked > 0)
+	{
+		if (guide.task == Task::FindHeadset)
 			setup::LoadAdb();
-		else if (step == 1)
+		else if (guide.task == Task::Install)
 			setup::Install(headset->serial);
-		else
+		else if (guide.task == Task::Open)
 			setup::Open(headset->serial);
 	}
 	EndDialog(y, setupOpen_);
@@ -2269,13 +2474,13 @@ void UserInterface::RenderSetup()
 
 void UserInterface::RenderAbout()
 {
-	if (!BeginDialog("##about", px(510.0f), aboutOpen_))
+	if (!BeginDialog("##about", px(400.0f), aboutOpen_))
 		return;
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	const ImVec2 origin = ImGui::GetCursorScreenPos(), pad = DialogPad();
 	const float x = origin.x + Hair() + pad.x, inner = ImGui::GetWindowSize().x - 2.0f * (pad.x + Hair());
 	float y = DialogHead("About SpaceSync", aboutOpen_) + pad.y;
-	const float logo = px(56.0f), height = logo * 50.0f / 88.0f;
+	const float logo = px(42.0f), height = logo * 50.0f / 88.0f;
 	Logo(dl, ImVec2(x, y), logo);
 	Put(dl, Strong(), ImVec2(x + logo + rem(1.0f), y + (height - Strong().line) * 0.5f), P.ink, "SpaceSync " SPACESYNC_VERSION);
 	y = Paragraph(Body(), ImVec2(x, y + height), inner, P.ink, "SpaceSync by Shinyflvres. Based on OpenVR-SpaceOverride by Nyabsi and SpaceCalibrator by tach and pushrax.");

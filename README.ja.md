@@ -98,9 +98,9 @@ SteamVR を閉じ、[リリース](https://github.com/shinyflvre/OpenVR-SpaceSyn
 
 2. ヘッドセットをケーブルで PC につなぎます。かぶって、USB デバッグの確認が出たら許可します。
 
-3. PC の SpaceSync で**設定**を開き、**Light Sync 主導**を選びます。すぐ下にヘッドセットが表示されます。**インストール**をクリックしてください。代わりに**ヘッドセットを探す**が出ている場合は、先にそれをクリックします。ヘッドセットと通信するための adb を、SpaceSync が Google から取得します。
+3. PC の SpaceSync で**設定**を開き、**Light Sync 主導**を選びます。手順を案内するウィンドウが開きます。**インストール**をクリックしてください。代わりに**ヘッドセットを探す**が出ている場合は、先にそれをクリックします。ヘッドセットと通信するための adb を、SpaceSync が Google から取得します。
 
-4. ヘッドセットをかぶります。SpaceSync アプリで**開始**を押し、KernelSU か Magisk に聞かれたら root 権限を許可します。Magisk は 10 秒しか待ちません。間に合わなかったら、Magisk アプリのスーパーユーザーで SpaceSync をオンにして、もう一度開始を押してください。
+4. ヘッドセットをかぶり、SteamVR を起動します。Light Sync は SteamVR の動作中のみ使えます。次に SpaceSync アプリで**開始**を押し、KernelSU か Magisk に聞かれたら root 権限を許可します。Magisk は 10 秒しか待ちません。間に合わなかったら、Magisk アプリのスーパーユーザーで SpaceSync をオンにして、もう一度開始を押してください。
 
 5. 両方に同じ 6 桁のコードが表示されます。ヘッドセット側で確認します。
 
@@ -110,7 +110,7 @@ SteamVR を閉じ、[リリース](https://github.com/shinyflvre/OpenVR-SpaceSyn
 
 **手動:** アプリは SpaceSync のインストール先 (ふつうは `C:\Program Files\SpaceSync`) の `headset\SpaceSync.apk` です。SideQuest か `adb install -r SpaceSync.apk` でインストールします。
 
-**更新:** PC の SpaceSync を更新してヘッドセットのアプリと合わなくなると、同じ場所に**更新**が出ます。ヘッドセットをつないでクリックしてください。ペアリングのやり直しは不要です。
+**更新:** PC の SpaceSync を更新してヘッドセットのアプリと合わなくなったら、ヘッドセットをつないで同じウィンドウをもう一度開いてください。インストールの代わりに**更新**が出ます。ペアリングのやり直しは不要です。
 
 Quest Pro 対応は新しく、まだあまりテストできていません。
 

@@ -204,10 +204,10 @@ float MotionPreview::Render(ImVec2 pos, float width)
 	const bool pending = chosen && !live && now - chosenAt_ < Patience;
 
 	ImDrawList* dl = ImGui::GetWindowDrawList();
-	const Type title = Strong(), note = Text(F.medium, 0.86f), small = Small();
+	const Type title = Strong(), note = Text(F.medium, 0.92f), small = Small();
 	const float pad = rem(1.4f) + Hair(), inner = width - 2.0f * pad;
 	const float head = title.line + 2.0f * rem(1.1f);
-	const float plot = vh(15.0f, 92.0f, 185.0f);
+	const float plot = vh(13.0f, 76.0f, 150.0f);
 
 	std::string caption;
 	if (live)
@@ -255,9 +255,9 @@ float MotionPreview::Render(ImVec2 pos, float width)
 
 	const ImVec2 p(a.x + pad, a.y + Hair() + head), q(p.x + inner, p.y + plot);
 	const ImU32 grid = Col(P.white, 0.035f);
-	for (float x = 0.0f; x < inner; x += px(34.0f))
+	for (float x = 0.0f; x < inner; x += px(26.0f))
 		dl->AddRectFilled(ImVec2(Snap(p.x + x), p.y), ImVec2(Snap(p.x + x) + Hair(), q.y), grid);
-	for (float line = 0.0f; line < plot; line += px(21.0f))
+	for (float line = 0.0f; line < plot; line += px(16.0f))
 		dl->AddRectFilled(ImVec2(p.x, Snap(p.y + line)), ImVec2(q.x, Snap(p.y + line) + Hair()), grid);
 	Put(dl, small, ImVec2(p.x, q.y + rem(0.55f)), P.mute, below);
 
@@ -298,8 +298,13 @@ float MotionPreview::Render(ImVec2 pos, float width)
 		after.emplace_back(x, centre - (point.after - middle_) * scale);
 	}
 	dl->PushClipRect(p, q, true);
-	Stroke(dl, before, Col(P.plotRaw), px(1.3f), false, false);
-	Stroke(dl, after, Col(P.plotSmooth), px(1.9f), false, false);
+	auto trace = [dl](const std::vector<ImVec2>& line, ImU32 col, float thick)
+	{
+		for (size_t i = 1; i < line.size(); i++)
+			dl->AddLine(line[i - 1], line[i], col, thick);
+	};
+	trace(before, Col(P.plotRaw), px(1.1f));
+	trace(after, Col(P.plotSmooth), px(1.6f));
 	dl->PopClipRect();
 	return b.y;
 }

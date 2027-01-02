@@ -96,9 +96,9 @@ The app for the headset comes with SpaceSync. You only need a USB cable once.
 
 2. Connect the headset to the PC with the cable. Put it on and allow USB debugging when it asks.
 
-3. Open **Settings** in SpaceSync on the PC and pick **Light Sync Driven**. Your headset shows up right below. Click **Install**. If you see **Find headset** instead, click that first. Then SpaceSync gets adb from Google, it needs that to talk to the headset.
+3. Open **Settings** in SpaceSync on the PC and pick **Light Sync Driven**. A window opens that takes you through the steps. Click **Install**. If you see **Find headset** instead, click that first. Then SpaceSync gets adb from Google, it needs that to talk to the headset.
 
-4. Put the headset on. Press **Start** in the SpaceSync app and allow root access when KernelSU or Magisk asks for it. Magisk only waits ten seconds. If you missed it, switch SpaceSync on under Superuser in the Magisk app and press Start again.
+4. Put the headset on and start SteamVR, Light Sync only works while it is running. Then press **Start** in the SpaceSync app and allow root access when KernelSU or Magisk asks for it. Magisk only waits ten seconds. If you missed it, switch SpaceSync on under Superuser in the Magisk app and press Start again.
 
 5. Both sides show the same six digit code. Confirm it on the headset.
 
@@ -108,7 +108,7 @@ That's it, you can unplug the cable. From then on SpaceSync connects by itself o
 
 **By hand:** the app is `headset\SpaceSync.apk` in the folder where SpaceSync is installed, usually `C:\Program Files\SpaceSync`. Install it with SideQuest or with `adb install -r SpaceSync.apk`.
 
-**Updates:** when you update SpaceSync on the PC and the app on the headset is a different one, you see **Update** in the same place. Connect the headset and click it. You don't have to pair again.
+**Updates:** when you update SpaceSync on the PC and the app on the headset is a different one, connect the headset and open the same window again. It shows **Update** instead of Install. You don't have to pair again.
 
 The Quest Pro is new and not tested much yet.
 

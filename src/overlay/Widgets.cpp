@@ -70,7 +70,7 @@ namespace ui
 		if (!enabled)
 			PushOpacity(Blocked);
 		Box(dl, pos, end, touch.hovered ? paint.hover : paint.fill, paint.border, px(look.radius));
-		const std::string text = Shorten(type, label, size.x - px(8.0f));
+		const std::string text = Shorten(type, label, size.x - px(6.0f));
 		Put(dl, type, ImVec2(pos.x + (size.x - Width(type, text.c_str())) * 0.5f, pos.y + (size.y - type.line) * 0.5f), paint.text, text.c_str());
 		if (!enabled)
 			PopOpacity();
@@ -79,32 +79,32 @@ namespace ui
 
 	ImVec2 ChipsSize(const char* const* labels, int count, const Type& type)
 	{
-		float width = px(8.0f) + px(3.0f) * static_cast<float>(count - 1);
+		float width = px(6.0f) + px(2.0f) * static_cast<float>(count - 1);
 		for (int i = 0; i < count; i++)
 			width += Width(type, labels[i]) + 2.0f * rem(0.92f);
-		return ImVec2(width, 1.5f * type.em + 2.0f * rem(0.44f) + px(8.0f));
+		return ImVec2(width, 1.5f * type.em + 2.0f * rem(0.44f) + px(6.0f));
 	}
 
 	int Chips(const char* id, ImVec2 pos, const char* const* labels, int count, int active, const Type& type)
 	{
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		const ImVec2 size = ChipsSize(labels, count, type);
-		Box(dl, pos, ImVec2(pos.x + size.x, pos.y + size.y), P.chips, P.line, px(8.0f));
+		Box(dl, pos, ImVec2(pos.x + size.x, pos.y + size.y), P.chips, P.line, px(6.0f));
 
 		ImGui::PushID(id);
 		int clicked = -1;
-		float x = pos.x + px(4.0f);
-		const float top = pos.y + px(4.0f), bottom = pos.y + size.y - px(4.0f);
+		float x = pos.x + px(3.0f);
+		const float top = pos.y + px(3.0f), bottom = pos.y + size.y - px(3.0f);
 		for (int i = 0; i < count; i++)
 		{
 			const float w = Width(type, labels[i]) + 2.0f * rem(0.92f);
 			const Touch touch = Hit(labels[i], ImVec2(x, top), ImVec2(x + w, bottom));
 			if (i == active || touch.hovered)
-				Box(dl, ImVec2(x, top), ImVec2(x + w, bottom), P.buttonHover, None, px(6.0f));
+				Box(dl, ImVec2(x, top), ImVec2(x + w, bottom), P.buttonHover, None, px(4.5f));
 			Put(dl, type, ImVec2(x + rem(0.92f), (top + bottom - type.line) * 0.5f), i == active ? P.white : P.mute, labels[i]);
 			if (touch.clicked)
 				clicked = i;
-			x += w + px(3.0f);
+			x += w + px(2.0f);
 		}
 		ImGui::PopID();
 		return clicked;
@@ -124,16 +124,16 @@ namespace ui
 		if (touch.clicked && !wasOpen)
 			ImGui::OpenPopup("##list");
 		ImDrawList* dl = ImGui::GetWindowDrawList();
-		Box(dl, pos, end, touch.hovered || wasOpen ? P.buttonHover : P.button, P.buttonEdge, px(8.0f));
+		Box(dl, pos, end, touch.hovered || wasOpen ? P.buttonHover : P.button, P.buttonEdge, px(6.0f));
 		Put(dl, type, ImVec2(pos.x + rem(1.15f), pos.y + (height - type.line) * 0.5f), P.ink, items[current]);
 		Chevron(dl, ImVec2(end.x - rem(0.95f), pos.y + height * 0.5f), Col(P.ink), wasOpen);
 
-		const float pad = px(4.0f), row = type.line + 2.0f * rem(0.5f);
+		const float pad = px(3.0f), row = type.line + 2.0f * rem(0.5f);
 		const float list = row * static_cast<float>(count) + 2.0f * pad;
-		const bool below = end.y + px(4.0f) + list < ImGui::GetIO().DisplaySize.y;
-		ImGui::SetNextWindowPos(ImVec2(Snap(pos.x), Snap(below ? end.y + px(4.0f) : pos.y - px(4.0f) - list)));
+		const bool below = end.y + px(3.0f) + list < ImGui::GetIO().DisplaySize.y;
+		ImGui::SetNextWindowPos(ImVec2(Snap(pos.x), Snap(below ? end.y + px(3.0f) : pos.y - px(3.0f) - list)));
 		ImGui::SetNextWindowSize(ImVec2(width, list));
-		ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(8.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(6.0f));
 		ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, Hair());
 		if (ImGui::BeginPopup("##list", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
 		{
@@ -144,7 +144,7 @@ namespace ui
 				const ImVec2 a(origin.x + pad, origin.y + pad + row * static_cast<float>(i)), b(origin.x + width - pad, a.y + row);
 				const Touch item = Hit(items[i], a, b);
 				if (item.hovered || i == current)
-					pl->AddRectFilled(a, b, item.hovered ? Col(P.white, 0.04f) : Col(P.candidate, 0.08f), px(6.0f));
+					pl->AddRectFilled(a, b, item.hovered ? Col(P.white, 0.04f) : Col(P.candidate, 0.08f), px(4.5f));
 				Put(pl, type, ImVec2(pos.x + rem(1.15f), a.y + rem(0.5f)), i == current ? P.violet : P.ink, items[i]);
 				if (item.clicked)
 				{
@@ -170,9 +170,9 @@ namespace ui
 	Panel::Panel(ImVec2 pos, float width, unsigned fill)
 		: dl_(ImGui::GetWindowDrawList()), pos_(pos), width_(width), fill_(fill), y_(pos.y + Hair())
 	{
-		const bool narrow = Container() <= 700.0f;
-		padX_ = narrow ? px(14.0f) : rem(1.35f);
-		padY_ = narrow ? px(14.0f) : rem(1.1f);
+		const bool narrow = Container() <= 525.0f;
+		padX_ = narrow ? px(10.0f) : rem(1.35f);
+		padY_ = narrow ? px(10.0f) : rem(1.1f);
 		dl_->ChannelsSplit(2);
 		dl_->ChannelsSetCurrent(1);
 	}
@@ -269,11 +269,11 @@ namespace ui
 
 	bool SliderRow(Panel& panel, const char* label, const char* hint, double* value, double least, double most, double step, const char* format)
 	{
-		const bool stacked = Container() <= 700.0f;
+		const bool stacked = Container() <= 525.0f;
 		const float inner = panel.Inner();
-		const float box = stacked ? inner : Container() <= 960.0f ? std::max(inner * 0.39f, px(210.0f)) : inner * 0.39f;
+		const float box = stacked ? inner : Container() <= 720.0f ? std::max(inner * 0.39f, px(158.0f)) : inner * 0.39f;
 		const Type mono = Mono(0.92f);
-		const float knob = px(8.0f), bar = px(8.0f), boxHeight = px(20.0f);
+		const float knob = px(6.0f), bar = px(6.0f), boxHeight = px(15.0f);
 		const Copy copy = MakeCopy(label, hint, stacked ? inner : inner - box - rem(1.0f));
 		const float height = stacked ? copy.height + rem(1.0f) + boxHeight : std::max(copy.height, boxHeight);
 		const Panel::Row row = panel.Add(label, height);
@@ -287,8 +287,8 @@ namespace ui
 		bool changed = false;
 		ImGui::PushID(label);
 		const ImVec2 before = ImGui::GetCursorScreenPos();
-		ImGui::SetCursorScreenPos(ImVec2(a, middle - px(14.0f)));
-		ImGui::InvisibleButton("##slider", ImVec2(b - a, px(28.0f)));
+		ImGui::SetCursorScreenPos(ImVec2(a, middle - px(11.0f)));
+		ImGui::InvisibleButton("##slider", ImVec2(b - a, px(22.0f)));
 		if (ImGui::IsItemHovered() || ImGui::IsItemActive())
 			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 		if (ImGui::IsItemActive())
@@ -348,9 +348,9 @@ namespace ui
 		ImGui::SetNextWindowPos(ImVec2(screen.x * 0.5f, screen.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 		ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, screen.y * 0.9f));
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(16.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(12.0f));
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, Hair());
-		ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, px(10.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, px(8.0f));
 		const bool visible = ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
 			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
 		ImGui::PopStyleVar(4);

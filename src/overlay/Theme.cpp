@@ -429,14 +429,14 @@ namespace ui
 
 	float S() { return displayScale * contentScale; }
 	float px(float css) { return css * S(); }
-	float rem(float amount) { return amount * Clamp(10.0f + 0.0038f * view.x / displayScale, 14.0f, 22.0f) * S(); }
+	float rem(float amount) { return amount * Clamp(7.6f + 0.0029f * view.x / displayScale, 11.0f, 16.5f) * S(); }
 	float vw(float percent, float least, float most) { return Clamp(view.x / displayScale * percent * 0.01f, least, most) * S(); }
 	float vh(float percent, float least, float most) { return Clamp(view.y / displayScale * percent * 0.01f, least, most) * S(); }
 	float cq(float percent, float least, float most) { return Clamp(Container() * percent * 0.01f, least, most) * S(); }
 	float Container() { return view.x / S(); }
-	float Gutter() { return vw(2.4f, 16.0f, 48.0f); }
-	float Space() { return vw(1.35f, 14.0f, 30.0f); }
-	float Radius() { return vw(1.45f, 16.0f, 32.0f); }
+	float Gutter() { return vw(1.8f, 12.0f, 36.0f); }
+	float Space() { return vw(1.0f, 10.0f, 22.0f); }
+	float Radius() { return vw(1.1f, 12.0f, 24.0f); }
 	float Hair() { return std::max(1.0f, std::floor(S())); }
 	float Snap(float v) { return std::floor(v + 0.5f); }
 
@@ -592,7 +592,7 @@ namespace ui
 
 	Type Body() { return Text(F.medium, 1.0f); }
 	Type Strong() { return Text(F.bold, 1.0f, -0.02f); }
-	Type Small() { return Text(F.medium, 0.92f, 0.0f, 1.55f); }
+	Type Small() { return Text(F.medium, 0.95f, 0.0f, 1.55f); }
 	Type Heading() { return Text(F.bold, 1.22f, -0.02f); }
 	Type Mono(float amount) { return Text(F.mono, amount, 0.0f, 1.32f); }
 
@@ -830,7 +830,7 @@ namespace ui
 
 	void Chevron(ImDrawList* dl, ImVec2 c, ImU32 col, bool up)
 	{
-		const float s = px(4.6f), k = up ? -1.0f : 1.0f;
+		const float s = px(3.5f), k = up ? -1.0f : 1.0f;
 		const ImVec2 line[3] = { ImVec2(c.x - s, c.y - s * 0.5f * k), ImVec2(c.x, c.y + s * 0.5f * k), ImVec2(c.x + s, c.y - s * 0.5f * k) };
 		dl->AddPolyline(line, 3, col, 0, std::max(1.0f, px(1.1f)));
 	}
