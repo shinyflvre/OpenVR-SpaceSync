@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_main" formatted="false">メイン</string>
+    <string name="tab_settings" formatted="false">設定</string>
+    <string name="close" formatted="false">閉じる</string>
+    <string name="back" formatted="false">戻る</string>
+    <string name="stopped" formatted="false">準備完了</string>
+    <string name="stopped_hint" formatted="false">タップして開始します。</string>
+    <string name="starting" formatted="false">開始中</string>
+    <string name="starting_hint" formatted="false">カメラを起動しています…</string>
+    <string name="missing" formatted="false">PC が見つかりません</string>
+    <string name="missing_hint" formatted="false">PC の SpaceSync を探しています…</string>
+    <string name="searching" formatted="false">検索中</string>
+    <string name="searching_hint" formatted="false">部屋をゆっくり見回してください。</string>
+    <string name="searching_one_station" formatted="false">ベースステーションが 1 台だけ見つかりました。続けて見回してください。</string>
+    <string name="searching_bright_light" formatted="false">明るい光がベースステーションを隠している可能性があります。</string>
+    <string name="searching_no_devices" formatted="false">コントローラーまたはトラッカーの電源を入れてください。</string>
+    <string name="checking" formatted="false">確認中</string>
+    <string name="checking_hint" formatted="false">前回のアライメントを確認しています。</string>
+    <string name="aligned" formatted="false">アライメント済み</string>
+    <string name="aligned_one" formatted="false">ベースステーション 1 台を検出中</string>
+    <string name="aligned_many" formatted="false">ベースステーション {n} 台を検出中</string>
+    <string name="holding" formatted="false">保持中</string>
+    <string name="holding_hint" formatted="false">ベースステーションが見えません。アライメントは保持されています。</string>
+    <string name="root" formatted="false">root 権限が必要です</string>
+    <string name="root_hint" formatted="false">KernelSU または Magisk で root アクセスを許可してください。</string>
+    <string name="module" formatted="false">プログラムがありません</string>
+    <string name="module_hint" formatted="false">SpaceSync アプリをもう一度インストールしてください。</string>
+    <string name="firmware" formatted="false">未対応</string>
+    <string name="firmware_hint" formatted="false">このファームウェアはまだテストされていません。</string>
+    <string name="camera" formatted="false">カメラエラー</string>
+    <string name="camera_hint" formatted="false">カメラサービスが応答していません。</string>
+    <string name="busy" formatted="false">カメラは使用中です</string>
+    <string name="busy_hint" formatted="false">カメラを読み取っている他のアプリを閉じてください。</string>
+    <string name="calibration" formatted="false">カメラデータがありません</string>
+    <string name="calibration_hint" formatted="false">このヘッドセットのレンズデータを読み取れませんでした。</string>
+    <string name="version" formatted="false">アップデートが必要です</string>
+    <string name="version_hint" formatted="false">アプリと PC の SpaceSync のバージョンが合っていません。</string>
+    <string name="hot" formatted="false">一時停止中</string>
+    <string name="hot_hint" formatted="false">ヘッドセットの温度が高すぎます。</string>
+    <string name="battery" formatted="false">一時停止中</string>
+    <string name="battery_hint" formatted="false">バッテリー残量が 15% 未満です。</string>
+    <string name="start" formatted="false">開始</string>
+    <string name="stop" formatted="false">停止</string>
+    <string name="retry" formatted="false">再試行</string>
+    <string name="check_again" formatted="false">再確認</string>
+    <string name="save_log" formatted="false">ログを保存</string>
+    <string name="log_saved" formatted="false">ログを保存しました。</string>
+    <string name="realign" formatted="false">再アライメント</string>
+    <string name="pc_connected" formatted="false">PC 接続済み</string>
+    <string name="pc_found" formatted="false">PC を検出</string>
+    <string name="pc_disconnected" formatted="false">未接続</string>
+    <string name="pc_choose" formatted="false">PC を選択</string>
+    <string name="pc_search_again" formatted="false">再検索</string>
+    <string name="pc_searching" formatted="false">PC を検索しています…</string>
+    <string name="pc_none" formatted="false">PC が見つかりません。PC で SpaceSync が起動しているか確認してください。</string>
+    <string name="ip_enter" formatted="false">IP アドレスを入力</string>
+    <string name="ip_label" formatted="false">PC の IPv4 アドレス</string>
+    <string name="ip_invalid" formatted="false">192.168.1.20 のような有効な IPv4 アドレスを入力してください。</string>
+    <string name="connect" formatted="false">接続</string>
+    <string name="pair" formatted="false">PC をペアリング</string>
+    <string name="pair_question" formatted="false">PC に表示されているコードと同じですか？</string>
+    <string name="pair_allow" formatted="false">許可</string>
+    <string name="pair_decline" formatted="false">拒否</string>
+    <string name="pair_declined" formatted="false">ペアリングを拒否しました。</string>
+    <string name="stations" formatted="false">ベースステーション</string>
+    <string name="channel" formatted="false">チャンネル {n}</string>
+    <string name="visible" formatted="false">検出中</string>
+    <string name="not_visible" formatted="false">未検出</string>
+    <string name="auto_start" formatted="false">PC が見つかったら自動的に開始</string>
+    <string name="language" formatted="false">言語</string>
+    <string name="language_system" formatted="false">システム</string>
+    <string name="cameras" formatted="false">カメラ</string>
+    <string name="camera_running" formatted="false">動作中</string>
+    <string name="camera_stopped" formatted="false">停止中</string>
+    <string name="about" formatted="false">情報</string>
+    <string name="app_version" formatted="false">アプリのバージョン</string>
+    <string name="headset" formatted="false">ヘッドセット</string>
+    <string name="firmware_label" formatted="false">ファームウェア</string>
+    <string name="license" formatted="false">ライセンス</string>
+    <string name="unknown" formatted="false">不明</string>
+    <string name="notification" formatted="false">SpaceSync がトラッキングカメラを読み取っています</string>
+    <string name="log_failed" formatted="false">ログを保存できませんでした。</string>
+    <string name="notification_denied" formatted="false">カメラの読み取り中を確認できるように、通知を許可してください。</string>
+    <string name="new_pc_found" formatted="false">新しい PC が見つかりました</string>
+    <string name="new_pc_hint" formatted="false">「PC を選択」をタップしてペアリングしてください。</string>
+    <string name="no_pose_title" formatted="false">トラッキングを待っています</string>
+    <string name="no_pose_hint" formatted="false">SteamVR に戻ってください。アライメントは自動的に再開します。</string>
+</resources>

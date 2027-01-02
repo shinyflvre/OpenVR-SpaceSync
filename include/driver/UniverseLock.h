@@ -4,6 +4,7 @@
 #pragma once
 
 #include "PoseMath.h"
+#include "TrackingSystems.h"
 
 #include <openvr_driver.h>
 
@@ -109,6 +110,52 @@ namespace universe
 			offsetM = 0.0;
 			offsetDeg = 0.0;
 			return s;
+		}
+
+		void adopt(bool on, const std::map<std::string, Frame>& places, const Frame& into)
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			loaded = true;
+			enabled = on;
+			refs = places;
+			universeFix = into;
+			if (shared)
+				refs[sharedRoom] = FrameMul(into, roomGiven);
+		}
+
+		// SteamVR reports devices inside one base station, OpenHouse reports all of them in one shared room.
+		void baseSeen(uint32_t id, const std::string& serial, const Frame& place, const Frame& frame)
+		{
+			if (id >= vr::k_unMaxTrackedDeviceCount || serial.empty())
+				return;
+			std::lock_guard<std::mutex> lock(mutex);
+			Dev& d = devs[id];
+			if (d.serial != serial)
+				d.reports.clear();
+			d.kind = Base;
+			d.serial = serial;
+			remember(d, place);
+			d.inRoom = serial.rfind("LHB-", 0) == 0 && FrameDistance(place, frame) > 1e-3;
+			if (!d.inRoom)
+				return;
+			if (!shared)
+				for (Dev& other : devs)
+					other.base.clear();
+			shared = true;
+			room = roomGiven = frame;
+		}
+
+		bool basePlace(uint32_t id, Frame& place)
+		{
+			if (id >= vr::k_unMaxTrackedDeviceCount)
+				return false;
+			std::lock_guard<std::mutex> lock(mutex);
+			const Dev& d = devs[id];
+			auto it = refs.find(d.serial);
+			if (!enabled || d.kind != Base || it == refs.end())
+				return false;
+			place = it->second;
+			return true;
 		}
 
 		void apply(uint32_t id, vr::DriverPose_t& pose, double now, uint32_t hmdID)
@@ -285,12 +332,17 @@ namespace universe
 			bool fadeLogged = true;
 			double fadeDuration = 0.15;
 			std::string fadeFromBase;
+			bool inRoom = false;
 		};
+
+		static constexpr const char* sharedRoom = "shared room";
 
 		std::mutex mutex;
 		Dev devs[vr::k_unMaxTrackedDeviceCount];
 		std::map<std::string, Frame> refs;
 		Frame universeFix;
+		Frame room, roomGiven;
+		bool shared = false;
 		bool enabled = false;
 		bool paused = false;
 		bool loaded = false;
@@ -325,7 +377,7 @@ namespace universe
 				serial = vr::VRProperties()->GetStringProperty(c, vr::Prop_SerialNumber_String, &err);
 			}
 			d.serial = serial;
-			if (id == hmdID || system != "lighthouse")
+			if (id == hmdID || !IsLighthouse(system, serial))
 				d.kind = Ignored;
 			else
 				d.kind = cls == vr::TrackedDeviceClass_TrackingReference ? Base : Device;
@@ -338,6 +390,13 @@ namespace universe
 			if (!pose.poseIsValid || n < 0.5 || d.serial.empty())
 				return;
 			Frame f = { quaternionNormalize(pose.qWorldFromDriverRotation * pose.qRotation), FrameApply({ quaternionNormalize(pose.qWorldFromDriverRotation), vecFromArray(pose.vecWorldFromDriverTranslation) }, vecFromArray(pose.vecPosition)) };
+			remember(d, f);
+			if (d.inRoom)
+				room = { quaternionNormalize(q), vecFromArray(pose.vecWorldFromDriverTranslation) };
+		}
+
+		void remember(Dev& d, const Frame& f)
+		{
 			if (!d.reports.empty() && FrameDistance(d.reports.back(), f) < 1e-6)
 				return;
 			d.reports.push_back(f);
@@ -363,6 +422,8 @@ namespace universe
 					}
 				}
 			}
+			if (shared && FrameDistance(room, raw) < bestD)
+				best = sharedRoom;
 			return best;
 		}
 

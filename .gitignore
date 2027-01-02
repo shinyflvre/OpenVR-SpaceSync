@@ -38,6 +38,15 @@ cmake-build-*
 # Build Artifacts
 build
 
+# Android app
+.gradle/
+.kotlin/
+local.properties
+signing.properties
+*.jks
+*.keystore
+*.apk
+
 # Installer inputs staged into bin/ by build.bat (copies of resources/)
 bin/LICENSE
 bin/LICENSE.txt
@@ -45,6 +54,8 @@ bin/LICENSES
 bin/icon.png
 bin/manifest.vrmanifest
 bin/NOTICE.md
+bin/headset/
+bin/linux/
 
 
 # macOS

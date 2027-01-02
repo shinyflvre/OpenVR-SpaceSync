@@ -3,6 +3,7 @@
 
 #ifdef _WIN32
 #include <Windows.h>
+#include <dwmapi.h>
 #endif
 
 #include "ImGuiWindow.h"
@@ -17,6 +18,7 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <math.h>
+#include <algorithm>
 
 #include "Theme.h"
 #include "UserInterface.h"
@@ -54,8 +56,24 @@ auto ImGuiWindow::Initialize(VulkanRenderer*& renderer, VrOverlay*& overlay, con
     ui_scale_ = scale;
     width_ = (int)(width * scale + 0.5f);
     height_ = (int)(height * scale + 0.5f);
+    SDL_Rect usable = {};
+    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window_), &usable) && usable.w > 0 && usable.h > 0)
+    {
+        width_ = (std::min)(width_, usable.w);
+        height_ = (std::min)(height_, usable.h);
+    }
     SDL_SetWindowSize(window_, width_, height_);
     SDL_SetWindowHitTest(window_, &ImGuiWindow::HitTest, this);
+
+#ifdef _WIN32
+    if (const auto handle = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)))
+    {
+        const DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_ROUND;
+        const COLORREF border = RGB(ui::P.line >> 16 & 0xff, ui::P.line >> 8 & 0xff, ui::P.line & 0xff);
+        DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+        DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    }
+#endif
 
     VkSurfaceKHR surface = {};
     if (SDL_Vulkan_CreateSurface(window_, renderer->Instance(), renderer->Allocator(), &surface) == 0) {
@@ -142,8 +160,6 @@ auto ImGuiWindow::Initialize(VulkanRenderer*& renderer, VrOverlay*& overlay, con
     renderer->SetupRenderTarget(width_, height_, render_format_);
 
     SDL_SetWindowMinimumSize(window_, 800, 560);
-
-    m_userInterface_ = {};
 }
 
 auto ImGuiWindow::Resize(VulkanRenderer*& renderer, int width, int height) -> void
@@ -201,7 +217,7 @@ auto ImGuiWindow::Draw(bool dashboardVisible, float overlayTopCrop) -> void
     ImGui::NewFrame();
 
     m_userInterface_.SetOverlayInput(dashboardVisible);
-    UserInterface::WindowAction action = m_userInterface_.Render(false);
+    UserInterface::WindowAction action = m_userInterface_.Render();
 
     ImGui::Render();
 
@@ -246,10 +262,8 @@ SDL_HitTestResult ImGuiWindow::HitTest(SDL_Window* window, const SDL_Point* area
     if (bottom)          return SDL_HITTEST_RESIZE_BOTTOM;
 
     // Title bar drags the window, except over the buttons.
-    const float titleH = UserInterface::TitleBarHeight * s;
-    const float buttonsW = UserInterface::TitleBarButtonWidth * UserInterface::TitleBarButtonCount * s + 4.0f * s;
     const bool overLangSwitch = area->x >= UserInterface::sLangZoneMinX && area->x <= UserInterface::sLangZoneMaxX;
-    if (area->y >= 0 && area->y < titleH && area->x < self->width_ - buttonsW && !overLangSwitch)
+    if (area->y >= 0 && area->y < UserInterface::sHeaderHeight && area->x < UserInterface::sButtonZoneMinX && !overLangSwitch)
         return SDL_HITTEST_DRAGGABLE;
     return SDL_HITTEST_NORMAL;
 }

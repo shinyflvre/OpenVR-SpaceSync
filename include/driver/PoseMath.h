@@ -3,7 +3,9 @@
 
 #pragma once
 
+#ifndef _OPENVR_API
 #include <openvr_driver.h>
+#endif
 #include <cmath>
 
 constexpr double POSE_PI = 3.14159265358979323846;

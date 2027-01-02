@@ -9,6 +9,7 @@
 #include <string>
 #include <iostream>
 
+#include "LightSync.h"
 #include "Protocol.h"
 
 enum class CalibrationState
@@ -72,7 +73,7 @@ struct CalibrationContext
 	double timeLastOpenHouseCheck = -1e9;
 	bool lockCommitPending = false;
 	float predictionTime = 1.0f;
-	float uiScale = 1.25f;            // UI content scale
+	float uiScale = 1.0f;             // UI content scale
 
 	bool headFilterEnabled = false;
 	protocol::OneEuroParams headFilterParams = { 5.0, 0.8, 1.0 };
@@ -87,6 +88,8 @@ struct CalibrationContext
 	std::string pickedTrackerNoHead;
 	bool disableVoiceHelp = false;
 	int language = 0;
+
+	LightSync lightSync;
 
 	vr::VRNotificationId notificationId = 0;
 
@@ -209,6 +212,9 @@ extern CalibrationContext CalCtx;
 
 void InitCalibrator();
 bool DriverConnected();
+bool DriverHasOtherVersion();
+void ApplySoon();
+bool ReadMotion(uint32_t id, protocol::MotionSamples &out);
 bool IsCalibrationCandidate(uint32_t id);
 void CalibrationTick(double time);
 void UpdateOpenHouseDetection(double time);

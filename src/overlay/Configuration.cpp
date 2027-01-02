@@ -4,7 +4,12 @@
 #include "Configuration.h"
 #include "Localization.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include "Folders.h"
+#include <iterator>
+#endif
 
 #include <picojson.h>
 
@@ -186,11 +191,15 @@ static void ParseProfile(CalibrationContext &ctx, std::istream &stream)
 		ctx.language = 0;
 	loc::SetLanguage((loc::Lang)ctx.language);
 
-	if (obj["uiScale"].is<double>())
-		ctx.uiScale = (float)obj["uiScale"].get<double>();
-	else
-		ctx.uiScale = 1.25f;
-	if (ctx.uiScale < 0.8f) ctx.uiScale = 0.8f;
+	ctx.uiScale = 1.0f;
+	if (obj["interfaceScale"].is<double>())
+		ctx.uiScale = (float)obj["interfaceScale"].get<double>();
+	else if (obj["uiScale"].is<double>())
+	{
+		const double earlier = obj["uiScale"].get<double>();
+		ctx.uiScale = earlier >= 1.99 ? 1.5f : earlier >= 1.49 ? 1.25f : 1.0f;
+	}
+	if (ctx.uiScale < 1.0f) ctx.uiScale = 1.0f;
 	if (ctx.uiScale > 2.0f) ctx.uiScale = 2.0f;
 
 	if (obj["predictionTime"].is<double>())
@@ -342,7 +351,7 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	double language = (double)ctx.language;
 	profile["language"].set<double>(language);
 	double uiScale = ctx.uiScale;
-	profile["uiScale"].set<double>(uiScale);
+	profile["interfaceScale"].set<double>(uiScale);
 
 	double time = ctx.predictionTime;
 	profile["predictionTime"].set<double>(time);
@@ -417,6 +426,7 @@ static void WriteProfile(CalibrationContext &ctx, std::ostream &out)
 	out << profilesV.serialize(true);
 }
 
+#ifdef _WIN32
 static void LogRegistryResult(LSTATUS result)
 {
 	char *message;
@@ -428,10 +438,13 @@ static const char *RegistryKey = "Software\\SpaceSync";
 // Old OpenVR-SpaceOverride profiles are read as fallback so nobody has to recalibrate.
 static const char *LegacyRegistryKey = "Software\\OpenVR-SpaceOverride";
 
-static std::string ReadRegistryValue(const char *key)
+static const char *ProfileValue = "Config";
+static const char *LightSyncValue = "LightSync";
+
+static std::string ReadRegistryValue(const char *key, const char *name)
 {
 	DWORD size = 0;
-	auto result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, "Config", RRF_RT_REG_SZ, 0, 0, &size);
+	auto result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, name, RRF_RT_REG_SZ, 0, 0, &size);
 	if (result != ERROR_SUCCESS)
 	{
 		LogRegistryResult(result);
@@ -441,7 +454,7 @@ static std::string ReadRegistryValue(const char *key)
 	std::string str;
 	str.resize(size);
 
-	result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, "Config", RRF_RT_REG_SZ, 0, &str[0], &size);
+	result = RegGetValueA(HKEY_CURRENT_USER_LOCAL_SETTINGS, key, name, RRF_RT_REG_SZ, 0, &str[0], &size);
 	if (result != ERROR_SUCCESS)
 	{
 		LogRegistryResult(result);
@@ -454,13 +467,13 @@ static std::string ReadRegistryValue(const char *key)
 
 static std::string ReadRegistryKey()
 {
-	std::string str = ReadRegistryValue(RegistryKey);
+	std::string str = ReadRegistryValue(RegistryKey, ProfileValue);
 	if (str.empty())
-		str = ReadRegistryValue(LegacyRegistryKey);
+		str = ReadRegistryValue(LegacyRegistryKey, ProfileValue);
 	return str;
 }
 
-static void WriteRegistryKey(std::string str)
+static void WriteRegistryKey(const char *name, const std::string &str)
 {
 	HKEY hkey;
 	auto result = RegCreateKeyExA(HKEY_CURRENT_USER_LOCAL_SETTINGS, RegistryKey, 0, REG_NONE, 0, KEY_ALL_ACCESS, 0, &hkey, 0);
@@ -472,12 +485,43 @@ static void WriteRegistryKey(std::string str)
 
 	DWORD size = str.size() + 1;
 
-	result = RegSetValueExA(hkey, "Config", 0, REG_SZ, reinterpret_cast<const BYTE*>(str.c_str()), size);
+	result = RegSetValueExA(hkey, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(str.c_str()), size);
 	if (result != ERROR_SUCCESS)
 		LogRegistryResult(result);
 
 	RegCloseKey(hkey);
 }
+#else
+static const char *ProfileValue = "Config";
+static const char *LightSyncValue = "LightSync";
+static const char *RegistryKey = "";
+
+static std::string ReadRegistryValue(const char *, const char *name)
+{
+	std::ifstream file(folders::Config() / (std::string(name) + ".json"), std::ios::binary);
+	return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+}
+
+static std::string ReadRegistryKey()
+{
+	return ReadRegistryValue(RegistryKey, ProfileValue);
+}
+
+static void WriteRegistryKey(const char *name, const std::string &str)
+{
+	const std::filesystem::path path = folders::Config() / (std::string(name) + ".json");
+	std::filesystem::path fresh = path;
+	fresh += ".new";
+	std::ofstream file(fresh, std::ios::binary | std::ios::trunc);
+	file << str;
+	file.close();
+	std::error_code error;
+	if (file)
+		std::filesystem::rename(fresh, path, error);
+	if (!file || error)
+		std::cerr << "Could not save " << path << std::endl;
+}
+#endif
 
 void LoadProfile(CalibrationContext &ctx)
 {
@@ -515,5 +559,29 @@ void SaveProfile(CalibrationContext &ctx)
 		return;
 	}
 	std::cout << "Saving profile to registry" << std::endl;
-	WriteRegistryKey(serialized);
+	WriteRegistryKey(ProfileValue, serialized);
+}
+
+void LoadLightSync(LightSync &light)
+{
+	std::string str = ReadRegistryValue(RegistryKey, LightSyncValue);
+	picojson::value v;
+	if (str.empty() || !picojson::parse(v, str).empty() || !v.is<picojson::object>())
+		return;
+
+	auto flag = [&v](const char *name) { return v.get(name).is<bool>() && v.get(name).get<bool>(); };
+	light.enabled = flag("enabled");
+	light.paired = flag("paired");
+	light.compare = flag("compare");
+}
+
+void SaveLightSync(LightSync &light)
+{
+	picojson::object o;
+	o["enabled"] = picojson::value(light.enabled);
+	o["paired"] = picojson::value(light.paired);
+	if (light.compare)
+		o["compare"] = picojson::value(true);
+	WriteRegistryKey(LightSyncValue, picojson::value(o).serialize());
+	light.unsaved = false;
 }

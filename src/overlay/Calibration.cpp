@@ -7,6 +7,7 @@
 #include "Configuration.h"
 #include "IPCClient.h"
 #include "Sound.h"
+#include "TrackingSystems.h"
 
 #include <string>
 #include <vector>
@@ -21,7 +22,16 @@
 
 #include <Dense>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <unistd.h>
+using std::max;
+using std::min;
+#endif
 
 #pragma comment(lib, "Version.lib")
 
@@ -37,6 +47,29 @@ void InitCalibrator()
 bool DriverConnected()
 {
 	return Driver.IsConnected();
+}
+
+bool DriverHasOtherVersion()
+{
+	return !Driver.IsConnected() && Driver.OtherVersion();
+}
+
+void ApplySoon()
+{
+	CalCtx.timeLastScan = -1e9;
+}
+
+bool ReadMotion(uint32_t id, protocol::MotionSamples &out)
+{
+	if (!Driver.IsConnected())
+		return false;
+	protocol::Request request(protocol::RequestGetMotion);
+	request.getMotion.openVRID = id;
+	const protocol::Response answer = Driver.SendBlocking(request);
+	if (answer.type != protocol::ResponseMotion)
+		return false;
+	out = answer.motion;
+	return true;
 }
 
 struct Pose
@@ -133,7 +166,7 @@ static std::string GetDeviceTrackingSystem(uint32_t id)
 {
 	char system[vr::k_unMaxPropertyStringSize] = {};
 	vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_TrackingSystemName_String, system, vr::k_unMaxPropertyStringSize);
-	return std::string(system);
+	return IsLighthouse(system, GetDeviceSerial(id)) ? "lighthouse" : std::string(system);
 }
 
 bool IsCalibrationCandidate(uint32_t id)
@@ -712,6 +745,7 @@ void SendOneEuroParams()
 	}
 }
 
+#ifdef _WIN32
 static bool VersionStringContains(const std::vector<BYTE>& info, WORD language, WORD codepage, const wchar_t* field, const wchar_t* needle)
 {
 	wchar_t key[96];
@@ -725,12 +759,15 @@ static bool VersionStringContains(const std::vector<BYTE>& info, WORD language, 
 	return text.find(needle) != std::wstring::npos;
 }
 
+#endif
+
 static bool DetectOpenHouse()
 {
-	char runtime[MAX_PATH * 2] = {};
+	char runtime[4096] = {};
 	uint32_t needed = 0;
 	if (!vr::VR_GetRuntimePath(runtime, sizeof runtime, &needed) || !runtime[0])
 		return false;
+#ifdef _WIN32
 	std::string path = std::string(runtime) + "\\drivers\\lighthouse\\bin\\win64\\driver_lighthouse.dll";
 	int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
 	if (wide <= 0)
@@ -758,6 +795,21 @@ static bool DetectOpenHouse()
 	}
 	return VersionStringContains(info, 0x0409, 0x04b0, L"ProductName", L"openhouse") ||
 		VersionStringContains(info, 0x0409, 0x04b0, L"FileDescription", L"openhouse");
+#else
+	// there is no version in the file, but the driver names itself. Only read again when it was replaced
+	const std::filesystem::path path = std::filesystem::path(runtime) / "drivers/lighthouse/bin/linux64/driver_lighthouse.so";
+	std::error_code error;
+	const auto changed = std::filesystem::last_write_time(path, error);
+	static std::filesystem::file_time_type known;
+	static bool found = false;
+	if (error || changed == known)
+		return !error && found;
+	std::ifstream file(path, std::ios::binary);
+	const std::string content{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+	known = changed;
+	found = content.find("driver_openhouse") != std::string::npos;
+	return found;
+#endif
 }
 
 void UpdateOpenHouseDetection(double time)
@@ -778,7 +830,7 @@ void UpdateOpenHouseDetection(double time)
 void SendUniverseLock()
 {
 	protocol::Request req(protocol::RequestSetUniverseLock);
-	req.setUniverseLock.enabled = CalCtx.lockBaseStations && !CalCtx.openHouse;
+	req.setUniverseLock.enabled = CalCtx.lockBaseStations && !CalCtx.openHouse && !CalCtx.lightSync.active && !(CalCtx.lightSync.compare && CalCtx.lightSync.enabled);
 	req.setUniverseLock.calibrating = CalCtx.state != CalibrationState::None;
 	req.setUniverseLock.command = CalCtx.lockCommitPending && CalCtx.state == CalibrationState::None ? 1u : 0u;
 
@@ -1285,9 +1337,122 @@ void ComputeRelativeOffset(CalibrationContext &ctx, const std::vector<Sample> &s
 
 static_assert(vr::k_unTrackedDeviceIndex_Hmd == 0, "HMD index expected to be 0");
 
+static const std::string &ThisComputer()
+{
+	static const std::string name = []
+	{
+#ifndef _WIN32
+		char host[256] = {};
+		return std::string(gethostname(host, sizeof host - 1) || !host[0] ? "PC" : host);
+#else
+		wchar_t wide[MAX_COMPUTERNAME_LENGTH + 1] = {};
+		DWORD length = MAX_COMPUTERNAME_LENGTH + 1;
+		if (!GetComputerNameW(wide, &length))
+			return std::string("PC");
+		char text[4 * (MAX_COMPUTERNAME_LENGTH + 1)] = {};
+		WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof text, nullptr, nullptr);
+		return std::string(text);
+#endif
+	}();
+	return name;
+}
+
+static void UpdateLightSync(CalibrationContext &ctx)
+{
+	LightSync &light = ctx.lightSync;
+	if (!Driver.IsConnected())
+	{
+		light.driverGone();
+		return;
+	}
+
+	protocol::Response now = Driver.SendBlocking(protocol::Request(protocol::RequestGetLightSyncStatus));
+	if (now.type == protocol::ResponseLightSyncStatus)
+		light.update(now.lightSyncStatus, ctx.timeLastTick);
+
+	protocol::Request req(protocol::RequestSetLightSync);
+	req.setLightSync = light.request(ThisComputer());
+	req.setLightSync.floorHeight = vr::VRSystem() ? -vr::VRSystem()->GetRawZeroPoseToStandingAbsoluteTrackingPose().m[1][3] : 1e9;
+	Driver.SendBlocking(req);
+	if (light.unsaved)
+		SaveLightSync(light);
+}
+
+static void ApplyLightSync(CalibrationContext &ctx)
+{
+	protocol::Request hmd(protocol::RequestSetHmdTracker);
+	hmd.setHmdTracker = {};
+	auto &h = hmd.setHmdTracker;
+	h.hmdID = vr::k_unTrackedDeviceIndex_Hmd;
+	h.trackerID = vr::k_unTrackedDeviceIndexInvalid;
+	h.stayHipID = vr::k_unTrackedDeviceIndexInvalid;
+	h.enabled = true;
+	h.followSlamHmd = true;
+	h.slamFallback = ctx.fallbackToSlam;
+	h.predictionTime = ctx.predictionTime;
+	h.enableAngularVelocity = ctx.enableAngularVelocity;
+	h.offsetRotation = h.calibrationRotation = { 1, 0, 0, 0 };
+	h.calibrationScale = 1.0;
+	h.hmdScale = 1.0;
+	h.calibrationLatencyValid = ctx.calibrationLatencyValid && ctx.hmdSerial == GetDeviceSerial(vr::k_unTrackedDeviceIndex_Hmd);
+	h.calibrationLatencyRot = ctx.calibrationLatencyRot;
+	h.calibrationLatencyPos = ctx.calibrationLatencyPos;
+	Driver.SendBlocking(hmd);
+
+	for (uint32_t id = 0; id < vr::k_unMaxTrackedDeviceCount; ++id)
+	{
+		if (vr::VRSystem()->GetTrackedDeviceClass(id) == vr::TrackedDeviceClass_Invalid)
+			continue;
+
+		protocol::Request sync(protocol::RequestSetSlamSync);
+		sync.setSlamSync = { id, false };
+		Driver.SendBlocking(sync);
+
+		if (id == vr::k_unTrackedDeviceIndex_Hmd || GetDeviceTrackingSystem(id) != "lighthouse")
+		{
+			ResetAndDisableOffsets(id);
+			continue;
+		}
+		double known = GetLighthouseModelScale(id);
+		protocol::Request device(protocol::RequestSetDeviceTransform);
+		device.setDeviceTransform = { id, true, { 0, 0, 0 }, { 1, 0, 0, 0 }, known > 0.0 ? known : 1.0 };
+		Driver.SendBlocking(device);
+	}
+
+	SendOneEuroParams();
+	SendUniverseLock();
+
+	protocol::Response status = Driver.SendBlocking(protocol::Request(protocol::RequestGetStatus));
+	if (status.type == protocol::ResponseStatus)
+		ctx.driverStatus = status.status;
+}
+
+static void RestoreChaperone(CalibrationContext &ctx)
+{
+	if (!ctx.chaperone.valid || !ctx.chaperone.autoApply)
+		return;
+
+	uint32_t quadCount = 0;
+	vr::VRChaperoneSetup()->GetLiveCollisionBoundsInfo(nullptr, &quadCount);
+
+	// Heuristic: when SteamVR resets to a blank-ish chaperone, it uses empty geometry,
+	// but manual adjustments (e.g. via a play space mover) will not touch geometry.
+	if (quadCount != ctx.chaperone.geometry.size())
+		ApplyChaperoneBounds();
+}
+
 void ScanAndApplyProfile(CalibrationContext &ctx)
 {
-	char buffer[vr::k_unMaxPropertyStringSize];
+	UpdateLightSync(ctx);
+	if (ctx.lightSync.active)
+	{
+		ctx.enabled = false;
+		ApplyLightSync(ctx);
+		if (ctx.validProfile && ctx.followSlamHmd)
+			RestoreChaperone(ctx);
+		return;
+	}
+
 	ctx.enabled = ctx.validProfile;
 
 	if (ctx.enabled)
@@ -1338,10 +1503,8 @@ void ScanAndApplyProfile(CalibrationContext &ctx)
 
 		if (ctx.enabled && id != vr::k_unTrackedDeviceIndex_Hmd)
 		{
-			vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-			vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_TrackingSystemName_String, buffer, vr::k_unMaxPropertyStringSize, &err);
-
-			if (err == vr::TrackedProp_Success && std::string(buffer) == ctx.targetTrackingSystem)
+			const std::string system = GetDeviceTrackingSystem(id);
+			if (!system.empty() && system == ctx.targetTrackingSystem)
 			{
 				// Head tracker stays raw while it drives the headset, in follow mode it's aligned like the rest.
 				bool isHeadTracker = headTrackerProfile && deviceClass == vr::TrackedDeviceClass_GenericTracker && id == ctx.targetID;
@@ -1384,9 +1547,8 @@ void ScanAndApplyProfile(CalibrationContext &ctx)
 
 		if (sync)
 		{
-			vr::ETrackedPropertyError err = vr::TrackedProp_Success;
-			vr::VRSystem()->GetStringTrackedDeviceProperty(id, vr::Prop_TrackingSystemName_String, buffer, vr::k_unMaxPropertyStringSize, &err);
-			sync = err == vr::TrackedProp_Success && std::string(buffer) != ctx.targetTrackingSystem;
+			const std::string system = GetDeviceTrackingSystem(id);
+			sync = !system.empty() && system != ctx.targetTrackingSystem;
 		}
 
 		protocol::Request req(protocol::RequestSetSlamSync);
@@ -1453,18 +1615,8 @@ void ScanAndApplyProfile(CalibrationContext &ctx)
 		std::cerr << "Failed to read driver status: " << e.what() << std::endl;
 	}
 
-	if (ctx.enabled && ctx.chaperone.valid && ctx.chaperone.autoApply)
-	{
-		uint32_t quadCount = 0;
-		vr::VRChaperoneSetup()->GetLiveCollisionBoundsInfo(nullptr, &quadCount);
-
-		// Heuristic: when SteamVR resets to a blank-ish chaperone, it uses empty geometry,
-		// but manual adjustments (e.g. via a play space mover) will not touch geometry.
-		if (quadCount != ctx.chaperone.geometry.size())
-		{
-			ApplyChaperoneBounds();
-		}
-	}
+	if (ctx.enabled)
+		RestoreChaperone(ctx);
 }
 
 static double lastGoodSampleTime = 0.0;
@@ -1502,7 +1654,7 @@ static int coplanarRetries = 0;
 
 void StartCalibration()
 {
-	if (!vr::VRSystem())
+	if (!vr::VRSystem() || CalCtx.lightSync.active)
 		return;
 
 	CalCtx.lastCalibrationOk = false;

@@ -9,12 +9,15 @@
 #include <openvr_driver.h>
 #endif
 
+#define SPACESYNC_SOCKET_NAME "SpaceSyncCom"
 #define SPACESYNC_PIPE_NAME "\\\\.\\pipe\\SpaceSyncCom"
 
 namespace protocol
 {
-	const uint32_t Version = 20;
+	const uint32_t Version = 25;
 	const uint32_t MaxReferencePositions = 16;
+	const uint32_t MaxMotionSamples = 14;
+	const uint32_t MaxLightSyncHeadsets = 4;
 
 	enum RequestType
 	{
@@ -27,6 +30,9 @@ namespace protocol
 		RequestGetStatus,
 		RequestSetUniverseLock,
 		RequestGetReferencePositions,
+		RequestSetLightSync,
+		RequestGetLightSyncStatus,
+		RequestGetMotion,
 	};
 
 	enum ResponseType
@@ -36,6 +42,8 @@ namespace protocol
 		ResponseSuccess,
 		ResponseStatus,
 		ResponseReferencePositions,
+		ResponseLightSyncStatus,
+		ResponseMotion,
 	};
 
 	struct Protocol
@@ -176,6 +184,86 @@ namespace protocol
 		vr::HmdVector3d_t position[MaxReferencePositions];
 	};
 
+	enum LightSyncCommand : uint32_t
+	{
+		LightSyncNothing,
+		LightSyncRealign,
+		LightSyncForget,
+		LightSyncConnect,
+	};
+
+	struct SetLightSync
+	{
+		bool listen;
+		bool align;
+		// only logs, doesn't move anything
+		bool compare;
+		bool allowPairing;
+		uint32_t command;
+		// Height of the SteamVR floor in raw tracking coordinates.
+		double floorHeight;
+		char address[16];
+		char computerName[32];
+	};
+
+	struct LightSyncHeadset
+	{
+		char name[32];
+		char address[16];
+		bool paired;
+		bool open;
+		bool inUse;
+	};
+
+	struct LightSyncStatus
+	{
+		bool listening;
+		bool aligning;
+		bool placed;
+		bool failed;
+		bool otherAligner;
+		// The cameras hang on this PC, there is nothing to pair.
+		bool local;
+		int32_t link;
+		int32_t state;
+		int32_t hint;
+		int32_t cameraState;
+		int32_t cameraReason;
+		int32_t battery;
+		uint32_t sessions;
+		uint32_t known;
+		uint32_t confirmed;
+		float frameRate;
+		float clockMs;
+		float sigmaHandM;
+		float missDeg;
+		char name[32];
+		char address[16];
+		char code[8];
+		char firmware[32];
+		uint32_t found;
+		LightSyncHeadset headsets[MaxLightSyncHeadsets];
+	};
+
+	struct GetMotion
+	{
+		uint32_t openVRID;
+	};
+
+	struct MotionSample
+	{
+		double time;
+		float before[3];
+		float after[3];
+	};
+
+	struct MotionSamples
+	{
+		uint32_t openVRID;
+		uint32_t count;
+		MotionSample sample[MaxMotionSamples];
+	};
+
 	struct Request
 	{
 		RequestType type;
@@ -186,6 +274,8 @@ namespace protocol
 			SetSlamSync setSlamSync;
 			SetOneEuro setOneEuro;
 			SetUniverseLock setUniverseLock;
+			SetLightSync setLightSync;
+			GetMotion getMotion;
 		};
 
 		Request() : type(RequestInvalid) { }
@@ -200,6 +290,8 @@ namespace protocol
 			Protocol protocol;
 			DriverStatus status;
 			ReferencePositions referencePositions;
+			LightSyncStatus lightSyncStatus;
+			MotionSamples motion;
 		};
 
 		Response() : type(ResponseInvalid) { }

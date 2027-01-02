@@ -2,7 +2,7 @@ REM Added by Shinyflvres, 2026-08-23. Part of SpaceSync, a modified version of O
 @echo off
 setlocal EnableDelayedExpansion
 
-set "VERSION=2.8.0"
+set "VERSION=3.0.0"
 
 REM ---------------------------------------------------------------------------
 REM SpaceSync: build everything + create the NSIS installer.
@@ -145,6 +145,24 @@ echo [build] Copying driver to dev-resources\driver\bin\win64\ ...
 if not exist "%ROOT%\dev-resources\driver\bin\win64" mkdir "%ROOT%\dev-resources\driver\bin\win64"
 copy /Y "%BUILD_DIR%\driver_spacesync.dll" "%ROOT%\dev-resources\driver\bin\win64\" >nul || goto :fail
 if exist "%ROOT%\dev-resources\driver\bin\win64\driver_spaceoverride.dll" del /Q "%ROOT%\dev-resources\driver\bin\win64\driver_spaceoverride.dll"
+
+set "GIT_BASH="
+for /f "delims=" %%g in ('where git 2^>nul') do if not defined GIT_BASH if exist "%%~dpg..\bin\bash.exe" set "GIT_BASH=%%~dpg..\bin\bash.exe"
+if not defined GIT_BASH if exist "%ProgramFiles%\Git\bin\bash.exe" set "GIT_BASH=%ProgramFiles%\Git\bin\bash.exe"
+set "APP_RC=3"
+if defined GIT_BASH (
+    "!GIT_BASH!" "%ROOT:\=/%/App Module/GalaxyXR/build.sh"
+    set "APP_RC=!ERRORLEVEL!"
+) else (
+    echo [build] The headset app needs: Git for Windows
+)
+if "!APP_RC!"=="3" (
+    if exist "%ROOT%\bin\headset\SpaceSync.apk" (
+        echo [build] WARNING: the headset app was not rebuilt, the existing bin\headset\SpaceSync.apk is used
+    ) else (
+        echo [build] WARNING: the headset app is missing, this build cannot install it on a headset
+    )
+) else if not "!APP_RC!"=="0" goto :fail
 
 if "%DO_PACK%"=="0" (
     echo [build] Done ^(no installer requested^).

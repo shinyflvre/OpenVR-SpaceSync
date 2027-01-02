@@ -10,6 +10,13 @@
 
 #include <ranges>
 
+#ifndef _WIN32
+#include <SDL3/SDL_vulkan.h>
+#include <algorithm>
+#include <cassert>
+#include <sstream>
+#endif
+
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
 
@@ -83,6 +90,14 @@ auto VulkanRenderer::Initialize()  -> void
     };
 
     vulkan_instance_extensions_ = GetVulkanInstanceExtensionsRequiredByOpenVR();
+#ifndef _WIN32
+    // the window needs others than the headset, depending on X11 or Wayland
+    Uint32 window_extension_count = 0;
+    const char* const* window_extensions = SDL_Vulkan_GetInstanceExtensions(&window_extension_count);
+    for (Uint32 i = 0; i < window_extension_count; i++)
+        if (std::ranges::find(vulkan_instance_extensions_, window_extensions[i]) == vulkan_instance_extensions_.end())
+            vulkan_instance_extensions_.push_back(window_extensions[i]);
+#endif
     auto instance_extensions = get_instance_extensions(vulkan_instance_extensions_);
 
 #ifdef ENABLE_VULKAN_VALIDATION
@@ -324,6 +339,16 @@ auto VulkanRenderer::SetupWindow(Vulkan_Window* window, VkSurfaceKHR surface, ui
     };
 
     // TODO: validate if surface format is available on the current hardware.
+#ifndef _WIN32
+    // The picture is copied into the window, so its format is free there. Not every Linux driver has RGBA
+    uint32_t format_count = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(vulkan_physical_device_, window->surface, &format_count, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(format_count);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(vulkan_physical_device_, window->surface, &format_count, formats.data());
+    auto offered = [&](VkFormat f) { return std::ranges::any_of(formats, [&](const VkSurfaceFormatKHR& o) { return o.format == f && o.colorSpace == surface_format.colorSpace; }); };
+    if (!offered(surface_format.format) && offered(VK_FORMAT_B8G8R8A8_UNORM))
+        surface_format.format = VK_FORMAT_B8G8R8A8_UNORM;
+#endif
 
     uint32_t mode_count = {};
     vkGetPhysicalDeviceSurfacePresentModesKHR(vulkan_physical_device_, window->surface, &mode_count, nullptr);

@@ -45,11 +45,15 @@ add_executable(SpaceSync
     "src/overlay/IPCClient.cpp"
     "src/overlay/UserInterface.cpp"
     "src/overlay/Theme.cpp"
+    "src/overlay/Widgets.cpp"
     "src/overlay/TrackingPreview.cpp"
+    "src/overlay/MotionPreview.cpp"
+    "src/overlay/LogView.cpp"
     "src/overlay/Lighthouse.cpp"
     "src/overlay/Localization.cpp"
     "src/overlay/Sound.cpp"
     "src/overlay/EmbeddedFiles.cpp"
+    "src/overlay/HeadsetSetup.cpp"
 )
 
 target_compile_features(SpaceSync PUBLIC cxx_std_20)
@@ -58,6 +62,7 @@ target_include_directories(SpaceSync
     PRIVATE
         "${CMAKE_SOURCE_DIR}/include/overlay"
         "${CMAKE_SOURCE_DIR}/include/shared"
+        "${CMAKE_SOURCE_DIR}/include/driver"
 )
 
 target_compile_definitions(SpaceSync
@@ -86,15 +91,27 @@ target_link_libraries(SpaceSync
         ImGui
         Eigen
         PicoJSON
-        winmm
-        windowsapp
 )
 
 if (WIN32)
+    target_link_libraries(SpaceSync PRIVATE winmm windowsapp bcrypt cfgmgr32 urlmon shell32 ole32 dwmapi)
     set_target_properties(SpaceSync PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_options(SpaceSync PRIVATE "/ENTRY:mainCRTStartup")
     target_compile_options(SpaceSync PRIVATE "/utf-8")
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
+    find_package(ZLIB REQUIRED)
+    find_package(Threads REQUIRED)
+    target_sources(SpaceSync PRIVATE "src/overlay/Bluez.cpp")
+    target_include_directories(SpaceSync PRIVATE "${CMAKE_SOURCE_DIR}/include/posix")
+    target_link_libraries(SpaceSync PRIVATE PkgConfig::DBUS ZLIB::ZLIB Threads::Threads)
+    # SteamVR starts both parts in its own container, which can have an older C++ library
+    target_link_options(SpaceSync PRIVATE -static-libstdc++ -static-libgcc)
+    set_target_properties(SpaceSync PROPERTIES BUILD_RPATH "$ORIGIN" BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
 endif()
+
+file(GLOB HEADSET_PROFILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/driver/profiles/*.cpp")
 
 add_library(driver_spacesync SHARED
     "src/driver/Main.cpp"
@@ -103,7 +120,15 @@ add_library(driver_spacesync SHARED
     "src/driver/InterfaceHookInjector.cpp"
     "src/driver/Hooking.cpp"
     "src/driver/Logging.cpp"
+    "src/driver/TimingLog.cpp"
     "src/driver/KalmanFilter.cpp"
+    "src/driver/CameraLink.cpp"
+    "src/driver/CameraSolver.cpp"
+    "src/driver/CameraSource.cpp"
+    "src/driver/HeadsetProfile.cpp"
+    "src/driver/WorldSolver.cpp"
+    "src/driver/PimaxCameras.cpp"
+    ${HEADSET_PROFILES}
 )
 
 target_compile_features(driver_spacesync PRIVATE cxx_std_20)
@@ -111,12 +136,28 @@ target_compile_features(driver_spacesync PRIVATE cxx_std_20)
 target_include_directories(driver_spacesync PRIVATE
     "${CMAKE_SOURCE_DIR}/include/driver"
     "${CMAKE_SOURCE_DIR}/include/shared"
+    "${CMAKE_SOURCE_DIR}/App Module/Shared"
 )
 
 target_link_libraries(driver_spacesync PRIVATE
     OpenVR::Driver
-    MinHook
+    Monocypher
 )
+
+if (WIN32)
+    target_link_libraries(driver_spacesync PRIVATE MinHook)
+else()
+    find_package(Threads REQUIRED)
+    target_include_directories(driver_spacesync PRIVATE "${CMAKE_SOURCE_DIR}/include/posix")
+    target_compile_options(driver_spacesync PRIVATE -fvisibility=hidden)
+    target_link_libraries(driver_spacesync PRIVATE Threads::Threads)
+    target_link_options(driver_spacesync PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined)
+endif()
+
+if (MSVC)
+    target_link_options(driver_spacesync PRIVATE "/DELAYLOAD:ws2_32.dll" "/DELAYLOAD:iphlpapi.dll" "/DELAYLOAD:crypt32.dll" "/DELAYLOAD:bcrypt.dll" "/DELAYLOAD:mfplat.dll" "/DELAYLOAD:mf.dll" "/DELAYLOAD:mfreadwrite.dll" "/DELAYLOAD:setupapi.dll")
+    target_link_libraries(driver_spacesync PRIVATE delayimp)
+endif()
 
 set_property(TARGET driver_spacesync PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 set_target_properties(driver_spacesync PROPERTIES PREFIX "")

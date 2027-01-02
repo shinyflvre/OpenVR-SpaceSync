@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_main" formatted="false">主页</string>
+    <string name="tab_settings" formatted="false">设置</string>
+    <string name="close" formatted="false">关闭</string>
+    <string name="back" formatted="false">返回</string>
+    <string name="stopped" formatted="false">已就绪</string>
+    <string name="stopped_hint" formatted="false">点按即可开始。</string>
+    <string name="starting" formatted="false">正在开始</string>
+    <string name="starting_hint" formatted="false">正在启动相机…</string>
+    <string name="missing" formatted="false">未找到电脑</string>
+    <string name="missing_hint" formatted="false">正在查找电脑上的 SpaceSync…</string>
+    <string name="searching" formatted="false">正在搜索</string>
+    <string name="searching_hint" formatted="false">请慢慢环顾房间。</string>
+    <string name="searching_one_station" formatted="false">只找到一个基站。请继续环顾。</string>
+    <string name="searching_bright_light" formatted="false">强光可能遮住了基站。</string>
+    <string name="searching_no_devices" formatted="false">请打开一个控制器或追踪器。</string>
+    <string name="checking" formatted="false">正在检查</string>
+    <string name="checking_hint" formatted="false">正在检查上次的对齐。</string>
+    <string name="aligned" formatted="false">已对齐</string>
+    <string name="aligned_one" formatted="false">可见 1 个基站</string>
+    <string name="aligned_many" formatted="false">可见 {n} 个基站</string>
+    <string name="holding" formatted="false">保持中</string>
+    <string name="holding_hint" formatted="false">视野内没有基站。对齐已保持。</string>
+    <string name="root" formatted="false">需要 root 权限</string>
+    <string name="root_hint" formatted="false">请在 KernelSU 或 Magisk 中允许 root 访问。</string>
+    <string name="module" formatted="false">缺少程序</string>
+    <string name="module_hint" formatted="false">请重新安装 SpaceSync 应用。</string>
+    <string name="firmware" formatted="false">不支持</string>
+    <string name="firmware_hint" formatted="false">此固件尚未经过测试。</string>
+    <string name="camera" formatted="false">相机错误</string>
+    <string name="camera_hint" formatted="false">相机服务没有响应。</string>
+    <string name="busy" formatted="false">相机正在使用中</string>
+    <string name="busy_hint" formatted="false">请关闭正在读取相机的其他应用。</string>
+    <string name="calibration" formatted="false">缺少相机数据</string>
+    <string name="calibration_hint" formatted="false">无法读取此头显的镜头数据。</string>
+    <string name="version" formatted="false">需要更新</string>
+    <string name="version_hint" formatted="false">应用与电脑上的 SpaceSync 版本不匹配。</string>
+    <string name="hot" formatted="false">已暂停</string>
+    <string name="hot_hint" formatted="false">头显温度过高。</string>
+    <string name="battery" formatted="false">已暂停</string>
+    <string name="battery_hint" formatted="false">电量低于 15%。</string>
+    <string name="start" formatted="false">开始</string>
+    <string name="stop" formatted="false">停止</string>
+    <string name="retry" formatted="false">重试</string>
+    <string name="check_again" formatted="false">重新检查</string>
+    <string name="save_log" formatted="false">保存日志</string>
+    <string name="log_saved" formatted="false">日志已保存。</string>
+    <string name="realign" formatted="false">重新对齐</string>
+    <string name="pc_connected" formatted="false">电脑已连接</string>
+    <string name="pc_found" formatted="false">已找到电脑</string>
+    <string name="pc_disconnected" formatted="false">未连接</string>
+    <string name="pc_choose" formatted="false">选择电脑</string>
+    <string name="pc_search_again" formatted="false">重新搜索</string>
+    <string name="pc_searching" formatted="false">正在搜索电脑…</string>
+    <string name="pc_none" formatted="false">未找到电脑。请确认电脑上的 SpaceSync 正在运行。</string>
+    <string name="ip_enter" formatted="false">输入 IP 地址</string>
+    <string name="ip_label" formatted="false">电脑的 IPv4 地址</string>
+    <string name="ip_invalid" formatted="false">请输入有效的 IPv4 地址，例如 192.168.1.20。</string>
+    <string name="connect" formatted="false">连接</string>
+    <string name="pair" formatted="false">配对电脑</string>
+    <string name="pair_question" formatted="false">这与电脑上显示的代码一致吗？</string>
+    <string name="pair_allow" formatted="false">允许</string>
+    <string name="pair_decline" formatted="false">拒绝</string>
+    <string name="pair_declined" formatted="false">已拒绝配对。</string>
+    <string name="stations" formatted="false">基站</string>
+    <string name="channel" formatted="false">频道 {n}</string>
+    <string name="visible" formatted="false">可见</string>
+    <string name="not_visible" formatted="false">不可见</string>
+    <string name="auto_start" formatted="false">找到电脑时自动开始</string>
+    <string name="language" formatted="false">语言</string>
+    <string name="language_system" formatted="false">跟随系统</string>
+    <string name="cameras" formatted="false">相机</string>
+    <string name="camera_running" formatted="false">运行中</string>
+    <string name="camera_stopped" formatted="false">已停止</string>
+    <string name="about" formatted="false">关于</string>
+    <string name="app_version" formatted="false">应用版本</string>
+    <string name="headset" formatted="false">头显</string>
+    <string name="firmware_label" formatted="false">固件</string>
+    <string name="license" formatted="false">许可证</string>
+    <string name="unknown" formatted="false">未知</string>
+    <string name="notification" formatted="false">SpaceSync 正在读取追踪相机</string>
+    <string name="log_failed" formatted="false">无法保存日志。</string>
+    <string name="notification_denied" formatted="false">请允许通知，以便了解相机何时被读取。</string>
+    <string name="new_pc_found" formatted="false">发现新电脑</string>
+    <string name="new_pc_hint" formatted="false">点按“选择电脑”进行配对。</string>
+    <string name="no_pose_title" formatted="false">正在等待追踪</string>
+    <string name="no_pose_hint" formatted="false">请返回 SteamVR。对齐会自动继续。</string>
+</resources>

@@ -6,3 +6,5 @@
 
 void LoadProfile(CalibrationContext &ctx);
 void SaveProfile(CalibrationContext &ctx);
+void LoadLightSync(LightSync &light);
+void SaveLightSync(LightSync &light);
