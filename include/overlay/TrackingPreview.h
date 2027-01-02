@@ -3,7 +3,12 @@
 
 #pragma once
 
+#include <cstdint>
+#include <string>
+
 #include <imgui.h>
+
+std::string DeviceLabel(uint32_t id);
 
 class TrackingPreview
 {

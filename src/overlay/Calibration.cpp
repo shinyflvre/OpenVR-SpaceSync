@@ -59,6 +59,19 @@ void ApplySoon()
 	CalCtx.timeLastScan = -1e9;
 }
 
+bool ReadMotion(uint32_t id, protocol::MotionSamples &out)
+{
+	if (!Driver.IsConnected())
+		return false;
+	protocol::Request request(protocol::RequestGetMotion);
+	request.getMotion.openVRID = id;
+	const protocol::Response answer = Driver.SendBlocking(request);
+	if (answer.type != protocol::ResponseMotion)
+		return false;
+	out = answer.motion;
+	return true;
+}
+
 struct Pose
 {
 	Eigen::Matrix3d rot;

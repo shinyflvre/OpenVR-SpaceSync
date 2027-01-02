@@ -183,6 +183,26 @@ namespace
 	}
 }
 
+std::string DeviceLabel(uint32_t id)
+{
+	vr::IVRSystem* sys = vr::VRSystem();
+	const vr::ETrackedDeviceClass kind = sys->GetTrackedDeviceClass(id);
+	if (kind == vr::TrackedDeviceClass_HMD)
+		return "HMD";
+	if (kind == vr::TrackedDeviceClass_Controller)
+	{
+		const vr::ETrackedControllerRole role = sys->GetControllerRoleForTrackedDeviceIndex(id);
+		return role == vr::TrackedControllerRole_LeftHand ? "Left controller" : role == vr::TrackedControllerRole_RightHand ? "Right controller" : "Controller";
+	}
+	const std::string serial = DeviceProp(sys, id, vr::Prop_SerialNumber_String);
+	if (!CalCtx.trackerSerial.empty() && serial == CalCtx.trackerSerial)
+		return "Head tracker";
+	const std::string role = TrackerRoleName(DeviceProp(sys, id, vr::Prop_ControllerType_String));
+	if (!role.empty())
+		return role;
+	return serial.size() >= 4 ? std::string(loc::tr("Tracker")) + " " + serial.substr(serial.size() - 4) : "Tracker";
+}
+
 void TrackingPreview::Render(ImVec2 size)
 {
 	ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -236,32 +256,17 @@ void TrackingPreview::Render(ImVec2 size)
 		marker.side = 1.0f;
 
 		if (cls == vr::TrackedDeviceClass_HMD)
-		{
-			marker.label = "HMD";
 			marker.shape = Shape::Head;
-		}
 		else if (cls == vr::TrackedDeviceClass_Controller)
 		{
-			const vr::ETrackedControllerRole role = sys->GetControllerRoleForTrackedDeviceIndex(id);
-			marker.label = role == vr::TrackedControllerRole_LeftHand ? "Left controller" : role == vr::TrackedControllerRole_RightHand ? "Right controller" : "Controller";
-			marker.side = role == vr::TrackedControllerRole_LeftHand ? -1.0f : 1.0f;
+			marker.side = sys->GetControllerRoleForTrackedDeviceIndex(id) == vr::TrackedControllerRole_LeftHand ? -1.0f : 1.0f;
 			marker.shape = Shape::Hand;
 		}
 		else if (cls == vr::TrackedDeviceClass_GenericTracker)
-		{
-			const std::string serial = DeviceProp(sys, id, vr::Prop_SerialNumber_String);
-			if (!CalCtx.trackerSerial.empty() && serial == CalCtx.trackerSerial)
-				marker.label = "Head tracker";
-			else
-			{
-				marker.label = TrackerRoleName(DeviceProp(sys, id, vr::Prop_ControllerType_String));
-				if (marker.label.empty())
-					marker.label = serial.size() >= 4 ? std::string(loc::tr("Tracker")) + " " + serial.substr(serial.size() - 4) : "Tracker";
-			}
 			marker.shape = Shape::Tracker;
-		}
 		else
 			continue;
+		marker.label = DeviceLabel(id);
 		markers.push_back(marker);
 	}
 

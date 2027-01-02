@@ -47,6 +47,7 @@ add_executable(SpaceSync
     "src/overlay/Theme.cpp"
     "src/overlay/Widgets.cpp"
     "src/overlay/TrackingPreview.cpp"
+    "src/overlay/MotionPreview.cpp"
     "src/overlay/Lighthouse.cpp"
     "src/overlay/Localization.cpp"
     "src/overlay/Sound.cpp"
@@ -60,6 +61,7 @@ target_include_directories(SpaceSync
     PRIVATE
         "${CMAKE_SOURCE_DIR}/include/overlay"
         "${CMAKE_SOURCE_DIR}/include/shared"
+        "${CMAKE_SOURCE_DIR}/include/driver"
 )
 
 target_compile_definitions(SpaceSync

@@ -214,6 +214,7 @@ void InitCalibrator();
 bool DriverConnected();
 bool DriverHasOtherVersion();
 void ApplySoon();
+bool ReadMotion(uint32_t id, protocol::MotionSamples &out);
 bool IsCalibrationCandidate(uint32_t id);
 void CalibrationTick(double time);
 void UpdateOpenHouseDetection(double time);

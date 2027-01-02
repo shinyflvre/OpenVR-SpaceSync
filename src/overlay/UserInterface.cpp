@@ -1027,51 +1027,7 @@ float UserInterface::RenderSmoothing(ImVec2 pos, float width)
 {
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	bool changed = false;
-	float y = pos.y;
-
-	{
-		const float pad = rem(1.4f) + Hair(), inner = width - 2.0f * pad;
-		const float head = Strong().line + 2.0f * rem(1.1f);
-		const float plot = vh(14.0f, 92.0f, 185.0f);
-		const float height = head + plot + rem(1.42f) + 2.0f * Hair();
-		const ImVec2 a(pos.x, y), b(pos.x + width, y + height);
-		Box(dl, a, b, P.plot, P.edge, Radius());
-
-		Put(dl, Strong(), ImVec2(a.x + pad, y + Hair() + rem(1.1f)), P.ink, "Motion preview");
-		const Type legend = Text(F.medium, 0.86f);
-		const float smoothed = Width(legend, "Smoothed"), raw = Width(legend, "Raw input");
-		const float legendY = y + Hair() + (head - legend.line) * 0.5f;
-		Put(dl, legend, ImVec2(b.x - pad - smoothed, legendY), P.violet, "Smoothed");
-		Put(dl, legend, ImVec2(b.x - pad - smoothed - rem(1.0f) - raw, legendY), P.mute, "Raw input");
-
-		const ImVec2 p(a.x + pad, y + Hair() + head), q(p.x + inner, p.y + plot);
-		const ImU32 grid = Col(P.white, 0.035f);
-		for (float x = 0.0f; x < inner; x += px(45.0f))
-			dl->AddRectFilled(ImVec2(Snap(p.x + x), p.y), ImVec2(Snap(p.x + x) + Hair(), q.y), grid);
-		for (float line = 0.0f; line < plot; line += px(28.0f))
-			dl->AddRectFilled(ImVec2(p.x, Snap(p.y + line)), ImVec2(q.x, Snap(p.y + line) + Hair()), grid);
-
-		const float alpha = 1.0f / (1.0f + (float)CalCtx.lighthouseSmoothing * 0.09f);
-		const float lead = 5.0f * (float)CalCtx.latencyCompensation / 100.0f;
-		float filtered = 0.0f, velocity = 0.0f;
-		std::vector<ImVec2> input, output;
-		for (int i = 0; i <= 400; i++)
-		{
-			const float t = (float)i * 2.0f;
-			const float sample = 63.0f + std::sin(t / 39.0f) * 28.0f + std::sin(t / 19.0f) * 10.0f + std::cos(t * 2.7f) * 6.0f + std::sin(t * 11.0f) * 4.0f;
-			const float previous = i ? filtered : sample;
-			filtered = previous + (sample - previous) * alpha;
-			velocity += 0.18f * (filtered - previous - velocity);
-			const float x = p.x + inner * t / 800.0f;
-			input.emplace_back(x, p.y + sample * plot / 125.0f);
-			output.emplace_back(x, p.y + (filtered + velocity * lead) * plot / 125.0f);
-		}
-		dl->PushClipRect(p, q, true);
-		Stroke(dl, input, Col(P.plotRaw), px(1.6f), false, false);
-		Stroke(dl, output, Col(P.plotSmooth), px(2.1f), false, false);
-		dl->PopClipRect();
-		y += height + rem(1.0f);
-	}
+	float y = motionPreview_.Render(pos, width) + rem(1.0f);
 
 	{
 		Look flat;
