@@ -529,6 +529,11 @@ void ServerTrackedDeviceProvider::GetLightSyncStatus(protocol::LightSyncStatus& 
 		cameraSource->status(status);
 }
 
+void ServerTrackedDeviceProvider::GetMotion(uint32_t openVRID, protocol::MotionSamples& out)
+{
+	motionTap.take(openVRID, QpcSeconds(), out);
+}
+
 void ServerTrackedDeviceProvider::ShowCameraAlignment()
 {
 	camera::Placement relation = camera::Inverse(headsetWorld.active() ? camera::Compose(headsetWorld.fix(), cameraShown) : cameraShown);
@@ -895,8 +900,8 @@ void ServerTrackedDeviceProvider::SetOneEuro(const protocol::SetOneEuro& cmd)
 	double prev = deviceSmoothing.exchange(ds);
 	if (prev != ds)
 	{
-		double minCutoff = 12.0 * std::pow(1.0 / 30.0, ds / 100.0);
-		oneeuro::Params p = { minCutoff, 0.8, 1.0 };
+		const oneeuro::Params p = oneeuro::deviceParams(ds);
+		const double minCutoff = p.minCutoff;
 		for (auto& f : deviceFilters)
 		{
 			f.rotationFilter.params = p;
@@ -1720,6 +1725,7 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 
 		if (followSlam && openVRID != hmdTracker.trackerID && openVRID != hmdTracker.hmdID)
 			CompensateLatency(openVRID, pose);
+		const vr::HmdVector3d_t lead = vecSub(vecFromArray(pose.vecPosition), arrivedPosition);
 
 		ApplyDeviceTransform(tf, pose);
 
@@ -1731,6 +1737,7 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 				StoreHipSample(pose);
 			ApplyStayAligned(pose);
 		}
+		const vr::HmdVector3d_t unsmoothed = vecFromArray(pose.vecPosition);
 
 		if (deviceSmoothing.load(std::memory_order_relaxed) >= 0.5 && !(followSlam && openVRID == hmdTracker.trackerID))
 		{
@@ -1757,6 +1764,14 @@ bool ServerTrackedDeviceProvider::HandleDevicePoseUpdated(uint32_t openVRID, vr:
 					pose.vecAngularAcceleration[i] = angAcc.v[i];
 				}
 			}
+		}
+
+		if (motionTap.wants(openVRID) && pose.poseIsValid && pose.deviceIsConnected && pose.result == vr::TrackingResult_Running_OK)
+		{
+			const vr::HmdVector3d_t origin = vecFromArray(pose.vecWorldFromDriverTranslation);
+			motionTap.push(openVRID, QpcSeconds(),
+				vecAdd(quaternionRotateVector(pose.qWorldFromDriverRotation, vecSub(unsmoothed, lead)), origin),
+				vecAdd(quaternionRotateVector(pose.qWorldFromDriverRotation, vecFromArray(pose.vecPosition)), origin));
 		}
 	}
 

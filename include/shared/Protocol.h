@@ -14,8 +14,9 @@
 
 namespace protocol
 {
-	const uint32_t Version = 24;
+	const uint32_t Version = 25;
 	const uint32_t MaxReferencePositions = 16;
+	const uint32_t MaxMotionSamples = 14;
 	const uint32_t MaxLightSyncHeadsets = 4;
 
 	enum RequestType
@@ -31,6 +32,7 @@ namespace protocol
 		RequestGetReferencePositions,
 		RequestSetLightSync,
 		RequestGetLightSyncStatus,
+		RequestGetMotion,
 	};
 
 	enum ResponseType
@@ -41,6 +43,7 @@ namespace protocol
 		ResponseStatus,
 		ResponseReferencePositions,
 		ResponseLightSyncStatus,
+		ResponseMotion,
 	};
 
 	struct Protocol
@@ -242,6 +245,25 @@ namespace protocol
 		LightSyncHeadset headsets[MaxLightSyncHeadsets];
 	};
 
+	struct GetMotion
+	{
+		uint32_t openVRID;
+	};
+
+	struct MotionSample
+	{
+		double time;
+		float before[3];
+		float after[3];
+	};
+
+	struct MotionSamples
+	{
+		uint32_t openVRID;
+		uint32_t count;
+		MotionSample sample[MaxMotionSamples];
+	};
+
 	struct Request
 	{
 		RequestType type;
@@ -253,6 +275,7 @@ namespace protocol
 			SetOneEuro setOneEuro;
 			SetUniverseLock setUniverseLock;
 			SetLightSync setLightSync;
+			GetMotion getMotion;
 		};
 
 		Request() : type(RequestInvalid) { }
@@ -268,6 +291,7 @@ namespace protocol
 			DriverStatus status;
 			ReferencePositions referencePositions;
 			LightSyncStatus lightSyncStatus;
+			MotionSamples motion;
 		};
 
 		Response() : type(ResponseInvalid) { }

@@ -8,6 +8,7 @@
 #include "AlignmentEstimator.h"
 #include "KalmanFilter.h"
 #include "LatencyPredictor.h"
+#include "MotionTap.h"
 #include "ReferencePoses.h"
 #include "CameraSource.h"
 #include "HeadsetWorld.h"
@@ -68,6 +69,7 @@ public:
 	void GetReferencePositions(protocol::ReferencePositions &out);
 	void SetLightSync(const protocol::SetLightSync &cmd);
 	void GetLightSyncStatus(protocol::LightSyncStatus &status);
+	void GetMotion(uint32_t openVRID, protocol::MotionSamples &out);
 	bool HandleDevicePoseUpdated(uint32_t openVRID, vr::DriverPose_t &pose);
 	uint64_t BeginReferencePose(uint32_t openVRID, const vr::DriverPose_t &pose, void *host, reference::SendFn send);
 	void EndReferencePose(uint32_t openVRID, uint64_t token, const vr::DriverPose_t &pose);
@@ -95,6 +97,8 @@ private:
 	bool DetectHmdFrameJump(const vr::DriverPose_t &pose, double &jumpYaw, vr::HmdVector3d_t &jumpTranslation);
 	bool DetectHmdKinematicJump(const vr::DriverPose_t &pose, const vr::HmdQuaternion_t &rawRotation, const double (&rawPosition)[3], double hmdTime);
 	void CompensateLatency(uint32_t openVRID, vr::DriverPose_t &pose);
+
+	motion::Tap motionTap;
 
 	std::unique_ptr<latency::Device> predictors[vr::k_unMaxTrackedDeviceCount];
 	std::atomic<double> latencyTauPos{ -1.0 };

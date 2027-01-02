@@ -5,7 +5,6 @@
 
 #include "PoseMath.h"
 
-#include <openvr_driver.h>
 #include <cmath>
 
 namespace oneeuro {
@@ -17,6 +16,10 @@ namespace oneeuro {
 		double beta = 0.0;
 		double dCutoff = 1.0;
 	};
+
+	inline Params deviceParams(double percent) {
+		return { 12.0 * std::pow(1.0 / 30.0, percent / 100.0), 0.8, 1.0 };
+	}
 
 	inline double alpha(double cutoff, double dt) {
 		double tau = 1.0 / (2.0 * PI * cutoff);

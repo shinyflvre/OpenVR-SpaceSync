@@ -71,6 +71,11 @@ void IPCServer::HandleRequest(const protocol::Request &request, protocol::Respon
 		response.type = protocol::ResponseLightSyncStatus;
 		break;
 
+	case protocol::RequestGetMotion:
+		driver->GetMotion(request.getMotion.openVRID, response.motion);
+		response.type = protocol::ResponseMotion;
+		break;
+
 	default:
 		LOG("Invalid IPC request: %d", request.type);
 		break;
