@@ -1,4 +1,5 @@
-<img width="1454" height="849" alt="Screenshot 2026-08-27 092708" src="https://github.com/user-attachments/assets/b02dc130-7f84-4ab7-bef0-c6c14b4dece0" />
+<img width="1280" height="800" alt="C_calLight" src="https://github.com/user-attachments/assets/de05c908-7beb-49ef-9f11-90214350422d" />
+
 
 
 # SpaceSync
