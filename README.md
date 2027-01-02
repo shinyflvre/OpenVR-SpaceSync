@@ -143,7 +143,9 @@ If the result feels off, choose a slower calibration speed in Settings and run i
 
 ## Troubleshooting
 
-If you want to know why your view just moved, look at `spacesync_driver.log` in the SteamVR folder, usually `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`. Please add that file when you open an [issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues).
+If you want to know why your view just moved, open the **Logs** tab. It follows the log while you play, and the search goes through the whole file. **Copy** takes the newest 5,000 lines, or only the matching ones if you searched for something. Please paste them into a text file and attach it when you open an [issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues).
+
+**Open folder** takes you to the file itself. It's `spacesync_driver.log` in the SteamVR folder, usually `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`.
 
 ### General
 

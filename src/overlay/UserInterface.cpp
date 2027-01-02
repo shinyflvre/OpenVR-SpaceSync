@@ -686,7 +686,7 @@ UserInterface::WindowAction UserInterface::Render()
 			}
 
 			const float maxScroll = ImGui::GetScrollMaxY();
-			if (tab_ != Tab::Preview && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0.0f)
+			if (tab_ != Tab::Preview && ImGui::IsWindowHovered(tab_ == Tab::Logs ? ImGuiHoveredFlags_None : ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0.0f)
 				scrollTarget_ -= io.MouseWheel * px(84.0f);
 			scrollTarget_ = std::min(maxScroll, std::max(0.0f, scrollTarget_));
 			const float blend = 1.0f - std::exp(-io.DeltaTime / 0.055f);
@@ -729,7 +729,16 @@ UserInterface::WindowAction UserInterface::Render()
 			case Tab::Settings:
 				bottom = RenderSettings(pos, width);
 				break;
+			case Tab::Logs:
+			{
+				const float height = std::max(px(130.0f), contentHeight_ - 2.0f * Space());
+				logs_.Render(pos, ImVec2(width, height));
+				bottom = pos.y + height;
+				break;
 			}
+			}
+			if (tab_ != Tab::Logs)
+				logs_.Close();
 			ImGui::SetCursorScreenPos(ImVec2(start.x, std::floor(bottom + Space())));
 			ImGui::Dummy(ImVec2(1.0f, 0.0f));
 		}
@@ -834,7 +843,9 @@ UserInterface::WindowAction UserInterface::RenderHeader()
 
 float UserInterface::RenderTabs(float y)
 {
-	static const char* const names[5] = { "Calibration", "Tracking Preview", "Smoothing", "Basestations", "Settings" };
+	static const char* const names[] = { "Calibration", "Tracking Preview", "Smoothing", "Basestations", "Settings", "Logs" };
+	constexpr int count = IM_ARRAYSIZE(names);
+	constexpr float gaps = count - 1;
 	ImDrawList* dl = ImGui::GetWindowDrawList();
 	const float left = Gutter(), right = ImGui::GetIO().DisplaySize.x - Gutter();
 	const float height = rem(3.4f);
@@ -850,7 +861,7 @@ float UserInterface::RenderTabs(float y)
 	const char* text = running ? "SteamVR Running" : "SteamVR Not Running";
 	const float dot = rem(0.55f), between = rem(0.55f), side = rem(0.85f);
 	const float badge = Width(small, text) + dot + between + 2.0f * side;
-	if (sum + 4.0f * px(12.0f) + rem(1.0f) + badge <= room)
+	if (sum + gaps * px(12.0f) + rem(1.0f) + badge <= room)
 	{
 		const float h = small.line + rem(0.55f);
 		const ImVec2 a(Snap(right - badge), Snap(y + (height - h) * 0.5f)), b(Snap(right), Snap(y + (height + h) * 0.5f));
@@ -860,16 +871,16 @@ float UserInterface::RenderTabs(float y)
 		room -= badge + rem(1.0f);
 	}
 
-	if (sum + 4.0f * gap > room)
+	if (sum + gaps * gap > room)
 	{
-		gap = std::max(px(8.0f), (room - sum) / 4.0f);
-		if (sum + 4.0f * gap > room)
-			type = Sized(F.semibold, type.em * (room - 4.0f * gap) / sum);
+		gap = std::max(px(8.0f), (room - sum) / gaps);
+		if (sum + gaps * gap > room)
+			type = Sized(F.semibold, type.em * (room - gaps * gap) / sum);
 	}
 
 	dl->AddRectFilled(ImVec2(Snap(left), Snap(y + height)), ImVec2(Snap(right), Snap(y + height) + Hair()), Col(P.tabLine));
 	float x = left;
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < count; i++)
 	{
 		const float w = Width(type, names[i]);
 		const Touch touch = Hit(names[i], ImVec2(x - gap * 0.4f, y), ImVec2(x + w + gap * 0.4f, y + height));

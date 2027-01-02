@@ -144,7 +144,9 @@ Light Sync에는 필요 없습니다. 헤드셋을 쓰고 방을 둘러보면서
 
 ## 문제 해결
 
-화면이 왜 움직였는지 알고 싶다면 SteamVR 폴더의 `spacesync_driver.log`를 보세요. 보통 `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`에 있습니다. [이슈](https://github.com/shinyflvre/OpenVR-SpaceSync/issues)를 올릴 때 이 파일을 첨부해 주세요.
+화면이 왜 움직였는지 알고 싶다면 **로그** 탭을 여세요. 플레이하는 동안에도 로그가 계속 갱신되고, 검색은 파일 전체를 대상으로 합니다. **복사**를 누르면 최신 5,000줄이, 검색 중에는 일치하는 줄만 복사됩니다. [이슈](https://github.com/shinyflvre/OpenVR-SpaceSync/issues)를 올릴 때 텍스트 파일에 붙여 넣어 첨부해 주세요.
+
+파일 자체는 **폴더 열기**로 찾을 수 있습니다. SteamVR 폴더의 `spacesync_driver.log`이며, 보통 `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`에 있습니다.
 
 ### 일반
 

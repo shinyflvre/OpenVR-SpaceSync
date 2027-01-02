@@ -570,6 +570,11 @@ namespace lighthouse
 		Log("app: %s", message);
 	}
 
+	std::string LogPath()
+	{
+		return LogDirectory() + "/lighthouse.log";
+	}
+
 	void BeginPowerDownAll(Power mode)
 	{
 		size_t known = 0;

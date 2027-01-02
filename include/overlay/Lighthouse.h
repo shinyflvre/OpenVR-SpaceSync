@@ -38,4 +38,5 @@ namespace lighthouse
 	void BeginPowerDownAll(Power mode);
 	bool Idle();
 	void Note(const char* message);
+	std::string LogPath();
 }

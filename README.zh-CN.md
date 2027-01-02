@@ -144,7 +144,9 @@ Light Sync 不需要校准。戴上头显，环视房间，等到圆圈显示已
 
 ## 故障排除
 
-想知道画面刚才为什么动了一下，可以看 SteamVR 文件夹里的 `spacesync_driver.log`，通常在 `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`。提交 [issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues) 时请附上这个文件。
+想知道画面刚才为什么动了一下，可以打开**日志**标签页。游戏过程中日志会持续更新，搜索会查找整个文件。**复制**会复制最新的 5,000 行，搜索时只复制匹配的行。提交 [issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues) 时，请把这些内容粘贴到文本文件里并作为附件上传。
+
+文件本身可以通过**打开文件夹**找到，就是 SteamVR 文件夹里的 `spacesync_driver.log`，通常在 `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\`。
 
 ### 常规
 

@@ -8,6 +8,7 @@
 
 #include <openvr.h>
 
+#include "LogView.h"
 #include "MotionMeter.h"
 #include "MotionPreview.h"
 #include "TrackingPreview.h"
@@ -43,7 +44,7 @@ public:
 	void SetOverlayInput(bool overlayInput) { overlayInput_ = overlayInput; }
 
 private:
-	enum class Tab { Calibration, Preview, Smoothing, Lighthouse, Settings };
+	enum class Tab { Calibration, Preview, Smoothing, Lighthouse, Settings, Logs };
 
 	struct Status
 	{
@@ -93,6 +94,7 @@ private:
 	Tab tab_ = Tab::Calibration;
 	TrackingPreview preview_;
 	MotionPreview motionPreview_;
+	LogView logs_;
 	MotionMeter motion_[vr::k_unMaxTrackedDeviceCount];
 	bool closing_ = false;
 	bool overlayInput_ = false;

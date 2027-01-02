@@ -48,6 +48,7 @@ add_executable(SpaceSync
     "src/overlay/Widgets.cpp"
     "src/overlay/TrackingPreview.cpp"
     "src/overlay/MotionPreview.cpp"
+    "src/overlay/LogView.cpp"
     "src/overlay/Lighthouse.cpp"
     "src/overlay/Localization.cpp"
     "src/overlay/Sound.cpp"

@@ -149,8 +149,6 @@ auto ImGuiWindow::Initialize(VulkanRenderer*& renderer, VrOverlay*& overlay, con
     renderer->SetupRenderTarget(width_, height_, render_format_);
 
     SDL_SetWindowMinimumSize(window_, 800, 560);
-
-    m_userInterface_ = {};
 }
 
 auto ImGuiWindow::Resize(VulkanRenderer*& renderer, int width, int height) -> void

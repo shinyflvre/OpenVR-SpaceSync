@@ -144,7 +144,9 @@ Light Sync では不要です。ヘッドセットをかぶって部屋を見回
 
 ## トラブルシューティング
 
-視界が急に動いた理由を知りたいときは、SteamVR フォルダーの `spacesync_driver.log` を見てください。ふつうは `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\` にあります。[Issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues) を立てるときは、このファイルを添付してください。
+視界が急に動いた理由を知りたいときは、**ログ**タブを開いてください。プレイ中もログが更新され、検索はファイル全体が対象です。**コピー**で最新の 5,000 行を、検索中は一致した行だけをコピーできます。[Issue](https://github.com/shinyflvre/OpenVR-SpaceSync/issues) を立てるときは、テキストファイルに貼り付けて添付してください。
+
+ファイル自体は**フォルダーを開く**から開けます。SteamVR フォルダーの `spacesync_driver.log` で、ふつうは `C:\Program Files (x86)\Steam\steamapps\common\SteamVR\` にあります。
 
 ### 全般
 
